@@ -4,27 +4,22 @@
 import { chunkText, CHUNK_SIZE, AVG_CHUNK_CHARS } from "./chunker.js";
 import { sanitize } from "./guard.js";
 
-// Structure-aware chunking lives in src/chunker.js; re-exported here so callers keep one import.
 export { chunkText, CHUNK_SIZE, AVG_CHUNK_CHARS };
 
-export const EMBED_MODEL = "@cf/baai/bge-base-en-v1.5"; // 768-dim embeddings
-export const MAX_CHUNKS = 100;          // cap per request (~50k chars at the measured average) to bound AI and Vectorize usage
-export const EMBED_BATCH = 50;          // texts per Workers AI embedding call
-export const INSERT_BATCH = 100;        // vectors per Vectorize insert (binding limit is 1000)
-export const MAX_READER_CHARS = 500_000; // cap on the text accepted from Jina Reader
+export const EMBED_MODEL = "@cf/baai/bge-m3";
+export const MAX_CHUNKS = 1500;
+export const EMBED_BATCH = 50;
+export const INSERT_BATCH = 100;
+export const DELETE_BATCH = 100;
+export const MAX_READER_CHARS = 500_000;
 export const MAX_URL_LENGTH = 2048;
 export const READER_URL = "https://r.jina.ai/";
 export const READER_TIMEOUT_MS = 25_000;
-export const DIRECT_TIMEOUT_MS = 20_000;  // fallback fetch: the page itself, when the reader is unavailable
-export const MAX_DIRECT_BYTES = 3_000_000; // cap on the HTML downloaded by the fallback
+export const DIRECT_TIMEOUT_MS = 20_000;
+export const MAX_DIRECT_BYTES = 3_000_000;
 export const DIRECT_USER_AGENT = "Mozilla/5.0 (compatible; serverless-rag-assistant/1.0; +https://github.com/juanberrio0399/serverless-rag-assistant)";
 
-// Chunk → embed in batches → insert in batches. All embeddings are computed before the
-// first insert, so an embedding failure never leaves a half-written document in the index.
 export async function ingestText(env, text, source) {
-  // Clean the document before it is chunked: hidden carriers (HTML comments, zero-width and tag
-  // characters) and sentences that give the assistant orders are dropped here, so a poisoned page
-  // never reaches the index in the first place. See src/guard.js.
   const { text: clean, removed } = sanitize(text);
   const all = chunkText(clean);
   const chunks = all.slice(0, MAX_CHUNKS);
@@ -37,8 +32,9 @@ export async function ingestText(env, text, source) {
     }
     vectors.push(...data);
   }
+  const vectorIds = chunks.map(() => crypto.randomUUID());
   const records = chunks.map((chunk, i) => ({
-    id: crypto.randomUUID(),
+    id: vectorIds[i],
     values: vectors[i],
     metadata: { text: chunk, source },
   }));
@@ -48,9 +44,22 @@ export async function ingestText(env, text, source) {
   return {
     chunks: chunks.length,
     totalChunks: all.length,
+    vectorIds,
     truncated: all.length > chunks.length,
     ...(Object.values(removed).some((n) => n > 0) ? { sanitized: removed } : {}),
   };
+}
+
+export async function deleteVectorsByIds(env, ids) {
+  if (!env.VECTORIZE || typeof env.VECTORIZE.deleteByIds !== "function") {
+    return { ok: false, reason: "deleteByIds_unsupported" };
+  }
+  const list = Array.isArray(ids) ? ids.filter(Boolean) : [];
+  if (!list.length) return { ok: true, deleted: 0 };
+  for (let i = 0; i < list.length; i += DELETE_BATCH) {
+    await env.VECTORIZE.deleteByIds(list.slice(i, i + DELETE_BATCH));
+  }
+  return { ok: true, deleted: list.length };
 }
 
 export function cleanSource(source, fallback = "manual") {
@@ -58,7 +67,6 @@ export function cleanSource(source, fallback = "manual") {
   return (s || fallback).slice(0, 300);
 }
 
-// Only public http(s) pages: no credentials in the URL and no local or private network targets.
 const PRIVATE_V4 = [/^127\./, /^10\./, /^192\.168\./, /^169\.254\./, /^172\.(1[6-9]|2\d|3[01])\./, /^0\./, /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./];
 export function parseTargetUrl(raw) {
   const value = typeof raw === "string" ? raw.trim() : "";
@@ -77,7 +85,6 @@ export function parseTargetUrl(raw) {
   if (
     host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") ||
     PRIVATE_V4.some((re) => re.test(host)) ||
-    // [::ffff:a.b.c.d] is normalized to [::ffff:7f00:1]: an IPv4 address inside IPv6 is refused too.
     (isV6 && (host === "[::1]" || host === "[::]" || /^\[(fc|fd|fe8|fe9|fea|feb)/.test(host) || host.startsWith("[::ffff:")))
   ) {
     return { error: "Local and private network addresses are not allowed." };
@@ -85,15 +92,11 @@ export function parseTargetUrl(raw) {
   return { url: url.toString() };
 }
 
-// Fetch a page as Markdown through Jina Reader. The URL goes in the JSON body so its own
-// query string is preserved; the reader's header block (Title, Warning…) is reduced to a title.
 export async function fetchReadable(url, fetchImpl = fetch, { apiKey } = {}) {
   let res;
   try {
     res = await fetchImpl(READER_URL, {
       method: "POST",
-      // A free Jina key (JINA_API_KEY secret) raises the per-IP limit; without it the reader
-      // often answers 429 because Cloudflare egress IPs are shared.
       headers: {
         accept: "text/plain",
         "content-type": "application/json",
@@ -108,7 +111,6 @@ export async function fetchReadable(url, fetchImpl = fetch, { apiKey } = {}) {
   }
   const raw = await res.text().catch(() => "");
   if (!res.ok) {
-    // The reader answers 422 when the page cannot be fetched (unresolvable domain, blocked site…).
     const status = res.status === 422 || res.status === 400 ? 422 : res.status === 429 ? 429 : 502;
     return { status, error: `The page could not be read (${res.status}): ${raw.replace(/\s+/g, " ").slice(0, 200)}` };
   }
@@ -119,8 +121,6 @@ export async function fetchReadable(url, fetchImpl = fetch, { apiKey } = {}) {
   return { text };
 }
 
-// Entities are decoded in a single pass: decoding &amp; first would turn "&amp;lt;" into "<"
-// instead of the literal "&lt;". Out-of-range code points are left as written instead of throwing.
 const ENTITY = /&(nbsp|amp|lt|gt|quot|apos|#39|#x[0-9a-f]+|#\d+);/gi;
 const NAMED = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'" };
 function decodeEntity(match, name) {
@@ -130,8 +130,6 @@ function decodeEntity(match, name) {
   return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
 }
 
-// Plain-text extraction for the fallback: drop the parts that never carry content, turn block
-// boundaries into newlines, remove the remaining tags and decode the handful of entities that matter.
 export function htmlToText(html) {
   const title = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1];
   const text = html
@@ -147,13 +145,10 @@ export function htmlToText(html) {
   return { title: title ? title.replace(/\s+/g, " ").trim() : "", text };
 }
 
-// Fallback when the reader fails: fetch the page directly and strip the HTML ourselves.
 const MAX_REDIRECTS = 5;
 export async function fetchDirect(url, fetchImpl = fetch) {
   let res;
   try {
-    // Redirects by hand: with "follow", a public URL that redirects to 127.0.0.1 or a private
-    // address skipped parseTargetUrl entirely. Every hop is validated again.
     let target = url;
     for (let hop = 0; ; hop++) {
       res = await fetchImpl(target, {
@@ -183,20 +178,15 @@ export async function fetchDirect(url, fetchImpl = fetch) {
   return { text: `${parsed.title ? `# ${parsed.title}\n\n` : ""}${parsed.text}`.slice(0, MAX_READER_CHARS) };
 }
 
-// Read a page for ingestion: the reader first (best formatting), the page itself as a fallback.
-// Returns { text, via } or { status, error }.
 export async function readPage(url, { fetchImpl = fetch, apiKey } = {}) {
   const read = await fetchReadable(url, fetchImpl, { apiKey });
   if (!read.error) return { ...read, via: "reader" };
 
   const direct = await fetchDirect(url, fetchImpl);
   if (!direct.error) return { ...direct, via: "direct" };
-  // Both failed: keep the reader's status and say what the direct attempt saw.
   return { status: read.status, error: `${read.error} Direct fetch also failed: ${direct.error}` };
 }
 
-// Ingestion is private: a Bearer token that matches the INGEST_TOKEN secret, compared in constant time.
-// Returns "disabled" when the secret is not configured, so ingestion fails closed.
 export async function checkIngestToken(request, env) {
   const expected = env.INGEST_TOKEN;
   if (!expected) return "disabled";
@@ -215,8 +205,6 @@ export async function checkIngestToken(request, env) {
   return diff === 0 ? "ok" : "unauthorized";
 }
 
-// Per-IP rate limit with a scope prefix so ingestion and questions do not share a budget.
-// Optional binding: without RATE_LIMITER nothing is limited.
 export async function isRateLimited(request, env, scope) {
   if (!env.RATE_LIMITER) return false;
   const ip = request.headers.get("cf-connecting-ip") || "anonymous";
