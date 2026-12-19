@@ -183,3 +183,74 @@ it("keeps all items of an explicitly requested numbered rule without the next cl
   expect(data.answer).toContain("3) Запись результата");
   expect(data.answer).not.toContain("Другая тема");
 });
+
+it("binds columns to each material and separates rules for different services without requesting inference",async()=>{
+  const owner=await account("4141");
+  const source="Нормы.pdf",other="Монтаж.pdf";
+  const docs=[
+    [source,"===== Page 88 =====\n16.4.4   Для уплотнения фланцевых соединений следует применять прокладки из материалов таблицы 16.2."+
+      "  Таблица 16.2  Прокладочные листовые материалы для фланцевых соединений  Толщина листа, мм   Назначение"+
+      "  Паронит (ПМБ)   От 1 до 4   Для газопроводов давлением до 1,6 МПа"+
+      "  Резина маслобензостойкая (образец Б)   От 3 до 5   Для газопроводов давлением до 0,6 МПа"+
+      "  Алюминий (образец В)   От 1 до 4   Для газопроводов всех давлений, в том числе транспортирующих сернистый газ"+
+      "  Медь (образец Г)   От 1 до 4   Для газопроводов всех давлений, кроме газопроводов, транспортирующих сернистый газ"+
+      "  Материал безасбестовый (образец Д)   От 1 до 5   Для газопроводов давлением до 1,6 МПа"+
+      "  Примечание — Проверьте марку материала."],
+    [other,"6.3 Внутренняя канализация\n6.3.6 При сборке фланцевых соединений следует применять мягкие прокладки из резины."+
+      "\n6.4 Отопление\n6.4.16 Для фланцевых соединений мазутопроводов следует применять прокладки из паронита, натёртые графитом."]
+  ];
+  await call("/documents");
+  for(const [name,text] of docs){
+    await env.KV_STORAGE.put("doc:"+name,text);
+    await env.DB.prepare("INSERT INTO documents VALUES(?,?,1,0)").bind(crypto.randomUUID(),name).run();
+  }
+  const ai=vi.spyOn(env.AI,"run").mockRejectedValue(Error("No inference expected"));
+  const vectors=vi.spyOn(env.VECTORIZE,"query").mockResolvedValue({matches:[]});
+  const gas=await (await owner("ask",{question:"Какие материалы можно применять для прокладок для газопроводов"})).json();
+  const flange=await (await owner("ask",{question:"Какие прокладки можно использовать во фланцевых соединениях"})).json();
+  for(const result of [gas,flange]){
+    const lines=result.answer.split("\n");
+    expect(lines.filter(x=>/^\d\. /.test(x))).toHaveLength(5);
+    expect(lines.find(x=>x.startsWith("3."))).toContain("в том числе");
+    expect(lines.find(x=>x.startsWith("4."))).toMatch(/Медь.+от 1 до 4 мм.+кроме газопроводов/);
+    expect(lines.find(x=>x.startsWith("5."))).toMatch(/безасбестовый.+от 1 до 5 мм.+1,6 МПа/);
+    expect(result.answer).not.toContain("от 1 до 4 МПа");
+  }
+  expect(gas.answer).not.toContain("графитом");
+  expect(flange.answer).toContain("канализация");
+  expect(flange.answer).toContain("соединений мазутопроводов");
+  const fuel=await (await owner("ask",{question:"Какие прокладки можно использовать во фланцевых соединениях мазутопроводов?"})).json();
+  expect(fuel.sources).toEqual([other]);
+  expect(fuel.answer).not.toContain("канализация");
+  const draft=await (await owner("draft",{id:gas.id,selection:"Резина маслобензостойкая"})).json();
+  expect(draft.draft.correct).toBe("От 3 до 5 мм");
+  const repeat=await (await owner("draft",{ticket:draft.ticket})).json();
+  expect(repeat.draft.correct).toBe("0,6 МПа");
+  expect(repeat.draft.wrong1).toContain("МПа");
+  expect(ai).not.toHaveBeenCalled();
+  expect(vectors).not.toHaveBeenCalled();
+});
+
+it("rejects completion tasks from either model and offers a meaning-based choice",async()=>{
+  const owner=await account("4142");
+  const source="Правило.txt",answer="Повторная установка элемента не допускается.";
+  await env.KV_STORAGE.put("doc:"+source,"2.5.1 "+answer);
+  const ai=vi.spyOn(env.AI,"run").mockResolvedValue({response:{...question,question:"Какое пропущено слово в правиле?"}});
+  const res=await (await owner("draft",{question:"Можно повторить установку?",answer,sources:[source]})).json();
+  expect(ai).toHaveBeenCalledTimes(2);
+  expect(res.draft.question).not.toMatch(/пропущ|пропуск|…/i);
+  expect(res.draft.correct).toContain("запрещается");
+  expect(res.draft.wrong1).toContain("допускается");
+});
+
+it("uses the value and unit in a numbered clause before asking the model for a draft",async()=>{
+  const owner=await account("4143");
+  const source="Образец.txt",answer="Ширина образца должна быть не менее 25 мм.";
+  await env.KV_STORAGE.put("doc:"+source,"3.2.1 "+answer);
+  const ai=vi.spyOn(env.AI,"run").mockRejectedValue(Error("No inference expected"));
+  const res=await (await owner("draft",{question:"Какова ширина образца?",answer,sources:[source]})).json();
+  expect(res.draft.correct).toBe(answer);
+  expect(res.draft.wrong1).toContain("мм");
+  expect(res.draft.wrong1).not.toContain("25 мм");
+  expect(ai).not.toHaveBeenCalled();
+});
