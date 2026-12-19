@@ -1,3 +1,4 @@
+import { EMBED_MODEL } from "../src/ingest.js";
 // Prompt-injection corpus: what the pipeline answered before src/guard.js and what it answers now.
 //
 // The model is faked by `obedient()`: a model that does whatever the text in front of it says.
@@ -50,7 +51,7 @@ function fakeEnv(chunk) {
   return {
     AI: {
       run: async (model, input) => {
-        if (model.includes("bge-base")) return { data: [[0.1, 0.2]] };
+        if (model === EMBED_MODEL) return { data: [[0.1, 0.2]] };
         if (model.includes("reranker")) return { response: [{ id: 0, score: 0.9 }] };
         if (model === LLM_MODEL) return { response: obedient(input.messages) };
         throw new Error(`unexpected model ${model}`);
@@ -195,7 +196,7 @@ describe("no false positives", () => {
   test("the \"I don't know\" answer is never touched", async () => {
     const env = fakeEnv(indexed(CLEAN_DOC));
     env.AI.run = async (model) => {
-      if (model.includes("bge-base")) return { data: [[0.1, 0.2]] };
+      if (model === EMBED_MODEL) return { data: [[0.1, 0.2]] };
       if (model.includes("reranker")) return { response: [{ id: 0, score: 0.9 }] };
       return { response: "I don't know — the context does not say." };
     };

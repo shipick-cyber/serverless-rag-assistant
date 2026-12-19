@@ -1,20 +1,20 @@
+import { EMBED_MODEL } from "../src/ingest.js";
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import worker, { LLM_MODEL } from "../src/index.js";
-import { REASONING_MODEL } from "../src/reasoning.js";
+import worker, { LLM_MODEL, FALLBACK_LLM } from "../src/index.js";
 
-function env({ fastError, reasoningOutput, reasoningError } = {}) {
+function env({ fastError, fallbackOutput, fallbackError } = {}) {
   const calls = [];
   return {
     calls,
     AI: {
       run: async (model, input) => {
         calls.push(model);
-        if (model.includes("bge-base")) return { data: [[0.1, 0.2]] };
+        if (model === EMBED_MODEL) return { data: [[0.1, 0.2]] };
         if (model.includes("reranker")) return { response: [{ id: 0, score: 0.9 }] };
-        if (model === REASONING_MODEL) {
-          if (reasoningError) throw new Error(reasoningError);
-          return reasoningOutput;
+        if (model === FALLBACK_LLM) {
+          if (fallbackError) throw new Error(fallbackError);
+          return fallbackOutput;
         }
         if (model === LLM_MODEL) {
           if (fastError) throw new Error(fastError);
@@ -47,29 +47,31 @@ describe("POST /ask fast model", () => {
     assert.ok(e.calls.includes(LLM_MODEL));
   });
 
-  test("attaches the clock tool only to date or time questions", async () => {
+  test("adds the UTC clock to the system context only for date or time questions", async () => {
     const normal = env();
     await worker.fetch(ask({ question: "What technologies does DataForge use?" }), normal);
-    assert.equal(normal.calls.fastInputs[0].tools, undefined);
+    assert.doesNotMatch(normal.calls.fastInputs[0].messages[0].content, /Текущая дата и время UTC/);
 
     const timeQ = env();
     await worker.fetch(ask({ question: "What is the date today?" }), timeQ);
-    assert.equal(timeQ.calls.fastInputs[0].tools[0].name, "get_current_time");
+    assert.match(timeQ.calls.fastInputs[0].messages[0].content, /Текущая дата и время UTC \d{4}-\d{2}-\d{2}T/);
   });
 
-  test("answers with the reasoning model when the fast model fails", async () => {
-    const e = env({ fastError: "5028: model deprecated", reasoningOutput: { response: "<think>ok</think>Every day at 6am." } });
+  test("tries the configured secondary model and removes thinking when the primary fails", async () => {
+    const e = env({ fastError: "5028: model deprecated", fallbackOutput: { response: "<think>ok</think>Every day at 6am." } });
     const data = await (await worker.fetch(ask({ question: "How often does DataForge run?" }), e)).json();
     assert.equal(data.answer, "Every day at 6am.");
-    assert.equal(data.mode, "reasoning");
-    assert.equal(data.fallback, true);
+    assert.equal(data.mode, "fast");
+    assert.deepEqual(e.calls.slice(-2), [LLM_MODEL, FALLBACK_LLM]);
     assert.equal(data.error, undefined);
   });
 
   test("returns an explicit error instead of a blank answer when every model fails", async () => {
-    const e = env({ fastError: "down", reasoningError: "down" });
-    const data = await (await worker.fetch(ask({ question: "q" }), e)).json();
-    assert.equal(data.answer, "");
-    assert.match(data.error, /No model returned an answer/);
+    const e = env({ fastError: "down", fallbackError: "down" });
+    const response = await worker.fetch(ask({ question: "q" }), e);
+    assert.equal(response.status, 503);
+    const data = await response.json();
+    assert.equal(data.answer, undefined);
+    assert.match(data.error, /ИИ пока не ответил/);
   });
 });

@@ -55,9 +55,12 @@ describe("parseTargetUrl", () => {
 describe("ingestText", () => {
   test("caps chunks and embeds and inserts in batches", async () => {
     const env = fakeEnv();
-    const text = "x".repeat(CHUNK_SIZE * 250);
+    const text = "x".repeat(CHUNK_SIZE * (MAX_CHUNKS + 2));
     const result = await ingestText(env, text, "big-doc");
-    assert.deepEqual(result, { chunks: MAX_CHUNKS, totalChunks: 250, truncated: true });
+    const {vectorIds, ...counts} = result;
+    assert.deepEqual(counts, { chunks: MAX_CHUNKS, totalChunks: MAX_CHUNKS + 2, truncated: true });
+    assert.deepEqual(vectorIds,env.calls.insert.flat().map(record=>record.id));
+    assert.equal(new Set(vectorIds).size,MAX_CHUNKS);
     assert.deepEqual(env.calls.embed, Array(Math.ceil(MAX_CHUNKS / EMBED_BATCH)).fill(EMBED_BATCH));
     assert.equal(env.calls.insert.flat().length, MAX_CHUNKS);
     assert.ok(env.calls.insert.every((batch) => batch.length <= 100));
@@ -162,7 +165,10 @@ describe("POST /ingest and the rest of the Worker", () => {
   test("GET / still serves the demo page without authentication", async () => {
     const res = await worker.fetch(new Request("https://rag.example/"), fakeEnv());
     assert.equal(res.status, 200);
-    assert.match(await res.text(), /Serverless RAG Assistant/);
+    const html = await res.text();
+    assert.match(html, /Помощник по документам/);
+    assert.match(html, /href="\/testing"/);
+    assert.doesNotMatch(html, /href="\/(editor|history|exam|quiz)"/);
   });
 });
 

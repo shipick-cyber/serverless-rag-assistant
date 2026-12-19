@@ -1,3 +1,4 @@
+import { EMBED_MODEL } from "../src/ingest.js";
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.js";
@@ -46,7 +47,7 @@ function askEnv({ reasoningOutput, reasoningError } = {}) {
     AI: {
       run: async (model, input) => {
         calls.push({ model, input });
-        if (model.includes("bge-base")) return { data: [[0.1, 0.2]] };
+        if (model === EMBED_MODEL) return { data: [[0.1, 0.2]] };
         if (model.includes("reranker")) return { response: [{ id: 0, score: 0.9 }] };
         if (model === REASONING_MODEL) {
           if (reasoningError) throw new Error(reasoningError);

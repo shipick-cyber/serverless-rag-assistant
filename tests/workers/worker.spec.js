@@ -37,7 +37,7 @@ describe("demo page", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toMatch(/text\/html/);
     const html = await res.text();
-    expect(html).toContain("<title>Serverless RAG Assistant</title>");
+    expect(html).toContain("<title>Помощник по документам</title>");
     // link preview when the URL is shared (LinkedIn, X, WhatsApp)
     expect(html).toContain('property="og:title"');
     expect(html).toContain('property="og:image"');
@@ -54,7 +54,7 @@ describe("POST /ask validation", () => {
   it("returns 400 when the question is missing", async () => {
     const res = await exports.default.fetch(post("/ask", {}));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "Missing 'question' in body." });
+    expect(await res.json()).toEqual({ error: "Введите вопрос длиной до 4000 символов." });
   });
 
   it("returns 400 when the body is not valid JSON", async () => {
@@ -104,7 +104,8 @@ describe("POST /ask validation", () => {
       ],
     });
 
-    const res = await callWorker(post("/ask", { question: "How often does DataForge run?" }));
+    // Two candidates for a one-slot context force the reranking branch.
+    const res = await callWorker(post("/ask", { question: "How often does DataForge run?", topK: 1 }));
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.answer).toBe("Every day at 6am.");

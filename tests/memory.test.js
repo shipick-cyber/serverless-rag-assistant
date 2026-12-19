@@ -1,3 +1,4 @@
+import { EMBED_MODEL } from "../src/ingest.js";
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.js";
@@ -47,7 +48,7 @@ describe("POST /ask without the DB binding", () => {
     const env = {
       AI: { run: async (model, input) => {
         calls.push({ model, input });
-        if (model.includes("bge-base")) return { data: [[0.1]] };
+        if (model === EMBED_MODEL) return { data: [[0.1]] };
         if (model.includes("reranker")) return { response: [{ id: 0, score: 0.9 }] };
         if (model === REASONING_MODEL) return null;
         return { response: "Fast answer." };
