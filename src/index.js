@@ -578,11 +578,15 @@ function listPassage(index,item){
 async function expandRetrieval(env,question,source,matches){
   if(!env.KV_STORAGE)return;
   const words=terms(question);
+  // Сохраняем действие отдельно от поисковых терминов. При равном
+  // совпадении существительных приоритет у пункта с тем же требованием.
+  const actions=[...new Set(fold(question).match(/следует|применя|допуска|устанавлив|запрещ|разреш|предусматр|использ|требу|должн/g)||[])];
+  const list=/каки[ехм]|каков|перечисл|перечень|список|назови|все\s|полност|материал[ыо]|покажи/iu.test(question);
   const ids=tableIds(question);
   const point=question.match(/(?:пункт[еау]?|п\.)\s*(\d+(?:\.\d+)+)/i)?.[1];
   if(!words.length && !ids.length && !point)return;
   const names=source?[source]:[...new Set(matches.map(m=>m.metadata.source))].slice(0,3);
-  if(!source && (!names.length || ids.length || point) && env.DB){
+  if(!source && (!names.length || ids.length || point || list && words.length>=2) && env.DB){
     for(const d of (await catalog(env)).documents)if(!d.retry && !names.includes(d.source) && names.length<5)names.push(d.source);
   }
   const indexes=await Promise.all(names.map(name=>originalIndex(env,name).catch(()=>null)));
@@ -605,8 +609,12 @@ async function expandRetrieval(env,question,source,matches){
       const anchored=anchors.some(a=>sample.includes(a));
       const linked=table && (refs.has(table.table)||anchored);
       if(!exact && !full && !linked && !anchored)continue;
+      if(!exact && !sourceMatches.length && matches.length && (!table || !full))continue;
       if(!exact && !table && (!full || words.length<2 || !item.point && !anchored))continue;
-      const score=(exact?100:0)+n*5+(full?4:0)+(anchored?2:0)+(linked?3:0)+(table?2:0)+(item===table?0:1);
+      const actionHits=hitsIn(item.lower,actions);
+      const score=(exact?100:0)+n*5+(full?4:0)+(anchored?2:0)+(linked?3:0)
+        +(table?2:0)+(item===table?0:1)+Math.min(4,actionHits*2)
+        +(full && table && item!==table && words.length>=2?2:0);
       ranked.push({index,item,rule,table,score,exact,full,linked});
     }
   }
@@ -620,7 +628,6 @@ async function expandRetrieval(env,question,source,matches){
     if(seen.has(table||item))continue;
     seen.add(table||item);
     const passage=table?linkedPassage(index,table,rule):listPassage(index,item);
-    const list=/каки[ехм]|каков|перечисл|перечень|список|назови|все\s|полност|материал[ыо]|покажи/iu.test(question);
     if(score===first.score && passage.direct && (exact || full && (words.length>=2 || linked)) &&
       (list || /^(?:таблица|пункт|п\.)\s*\d+(?:\.\d+)*[?.\s]*$/i.test(question)) &&
       !/(?:кроме|только|при\s+\d|для\s+каких|каким\s+давлен|какой|какова|почему|сравни)/i.test(question) &&

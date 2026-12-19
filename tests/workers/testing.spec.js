@@ -121,8 +121,11 @@ it("follows a clause to the entire PDF table and grounds repeat drafts in the se
     "  Четвёртое (Г)   От 2 до 5   Для четвёртого обра- зца"+
     "  Пятое (Д)   От 3 до 8   Только для проверки"+
     "  Примечание — Образцы маркируют.  3.1.3   Другая тема.";
-  await env.KV_STORAGE.put("doc:"+source,original);
-  vi.spyOn(env.VECTORIZE,"query").mockResolvedValue({matches:[{score:.8,metadata:{source,text:page}}]});
+  const decoy="2.1.1 Материалы для изготовления образцов применяют в другом процессе контроля изготовления.";
+  await env.KV_STORAGE.put("doc:"+source,decoy+"\n"+original);
+  vi.spyOn(env.VECTORIZE,"query")
+    .mockResolvedValueOnce({matches:[{score:.8,metadata:{source,text:page}}]})
+    .mockResolvedValue({matches:[{score:.8,metadata:{source,text:decoy}}]});
   const prompts=[];
   vi.spyOn(env.AI,"run").mockImplementation(async(model,input)=>{
     if(model===EMBED_MODEL)return {data:[[.1,.2]]};
@@ -132,6 +135,9 @@ it("follows a clause to the entire PDF table and grounds repeat drafts in the se
   const result=await (await owner("ask",{question:"Какие материалы для изготовления образцов применяют?"})).json();
   expect(result.refs).toBeUndefined();
   expect(result.answer).toContain("5. Пятое");
+  expect(result.answer).not.toContain("другом процессе");
+  const plain=await (await call("/ask",{question:"какие материалы для изготовления образцов применяют"})).json();
+  expect(plain.answer).toBe(result.answer);
   expect(result.answer).toContain("четвёртого образца");
   expect(result.answer).toContain("Образцы маркируют");
   expect(result.answer).not.toContain("Другая тема");
