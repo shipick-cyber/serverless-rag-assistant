@@ -107,3 +107,73 @@ it("downloads original bytes, keeps document context for retries, deletes only a
   expect((await owner("draft",{ticket:first.ticket})).status).toBe(409);
   expect((await (await call("/ask",{question:"Какого цвета метка?"})).json()).canCreate).toBe(false);
 });
+
+it("follows a clause to the entire PDF table and grounds repeat drafts in the selected row even if both models fail",async()=>{
+  const owner=await account("3001");
+  const source="Нормы примера.pdf";
+  const rule="3.1.2   Для изготовления образцов применяют материалы из таблицы 9.7.";
+  const page="===== Page 12 =====\nГлава 3. Изготовление\n"+rule+
+    "  Таблица 9.7  Материалы (марка)  Толщина листа, мм   Назначение"+
+    "  Первое (А)   От 1 до 4   Для первого образца"+
+    "  Второе (Б)   От 3 до 5   Для второго образца";
+  const original=page+"\n===== Page 13 =====\nПродолжение таблицы 9.7"+
+    "  Третье (В)   От 2 до 6   Для третьего образца"+
+    "  Четвёртое (Г)   От 2 до 5   Для четвёртого обра- зца"+
+    "  Пятое (Д)   От 3 до 8   Только для проверки"+
+    "  Примечание — Образцы маркируют.  3.1.3   Другая тема.";
+  await env.KV_STORAGE.put("doc:"+source,original);
+  vi.spyOn(env.VECTORIZE,"query").mockResolvedValue({matches:[{score:.8,metadata:{source,text:page}}]});
+  const prompts=[];
+  vi.spyOn(env.AI,"run").mockImplementation(async(model,input)=>{
+    if(model===EMBED_MODEL)return {data:[[.1,.2]]};
+    prompts.push(JSON.parse(input.messages.at(-1).content));
+    return {response:"неполный JSON {"};
+  });
+  const result=await (await owner("ask",{question:"Какие материалы для изготовления образцов применяют?"})).json();
+  expect(result.refs).toBeUndefined();
+  expect(result.answer).toContain("5. Пятое");
+  expect(result.answer).toContain("четвёртого образца");
+  expect(result.answer).toContain("Образцы маркируют");
+  expect(result.answer).not.toContain("Другая тема");
+  expect(prompts).toHaveLength(0);
+  const a=await (await owner("draft",{id:result.id,selection:"Пятое (Д)"})).json();
+  expect(a.origin.point).toBe("3.1.2");
+  expect(a.origin.section).toContain("9.7");
+  expect(a.draft.correct).toBe("От 3 до 8 мм");
+  const b=await (await owner("draft",{ticket:a.ticket})).json();
+  expect(b.draft.question).not.toBe(a.draft.question);
+  expect(prompts.at(-1).answer).toBe(result.answer);
+  expect(prompts.at(-1).text).toBe(prompts[0].text);
+  expect(prompts.at(-1).text).toContain("Только для проверки");
+  expect(prompts.at(-1).text).toContain("3.1.2");
+});
+
+it("recovers a paraphrased selection from an older answer and retries malformed model output",async()=>{
+  const owner=await account("3002");
+  const source="Руководство.txt";
+  await env.KV_STORAGE.put("doc:"+source,"Глава 8. Организация\n8.2.1 Контроль образца проводят перед началом смены. Результат вносят в журнал.");
+  const answer="1. Перед началом смены проверяют образец.\n2. В журнал записывают результат.";
+  const prompts=[];
+  vi.spyOn(env.AI,"run").mockImplementation(async(model,input)=>{
+    prompts.push(JSON.parse(input.messages.at(-1).content));
+    return prompts.length===1?{response:"{}"}:{response:{question:"Когда проводят контроль образца?",
+      correct_index:1,options:["В конце смены","Перед началом смены","Во время перерыва"]}};
+  });
+  const d=await (await owner("draft",{answer,selection:answer,question:"Когда проверяют образец?",sources:[source]})).json();
+  expect(d.origin.point).toBe("8.2.1");
+  expect(d.origin.exact).toBe(false);
+  expect(d.draft.correct).toBe("Перед началом смены");
+  expect(prompts).toHaveLength(2);
+  expect(prompts[1].excerpt).toContain("Результат вносят в журнал");
+});
+
+it("keeps all items of an explicitly requested numbered rule without the next clause",async()=>{
+  const source="Порядок.txt";
+  const first="5.6.1 Проверка включает этапы:";
+  await env.KV_STORAGE.put("doc:"+source,first+"\n1) Подготовка\n2) Измерение\n3) Запись результата\n5.6.2 Другая тема.");
+  vi.spyOn(env.VECTORIZE,"query").mockResolvedValue({matches:[{score:.8,metadata:{source,text:first}}]});
+  vi.spyOn(env.AI,"run").mockImplementation(async model=>model===EMBED_MODEL?{data:[[.1,.2]]}:{response:"Неполный ответ"});
+  const data=await (await call("/ask",{question:"Перечисли этапы проверки по пункту 5.6.1",source})).json();
+  expect(data.answer).toContain("3) Запись результата");
+  expect(data.answer).not.toContain("Другая тема");
+});
