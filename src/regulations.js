@@ -83,13 +83,52 @@ function extractPermit(group,source,version,detailed){
   return {answer:clean.text,ordered:[...used].map(c=>({metadata:{source,version,point:c.id,text:c.text}}))};
 }
 
+// Узкие вопросы требуют всех абзацев соответствующего пункта.
+// Находим их по содержанию в той же главе, без привязки к нумерации редакции.
+export function permitQuestion(q){
+  return permit.test(q) && hazardous.test(q);
+}
+function permitDetails(group,source,version,query,detailed){
+  if(!hazardous.test(group.heading) && !group.clauses.some(c=>hazardous.test(c.text)&&permit.test(c.text)))return;
+  const topics=[];
+  const request=(heading,re,also)=>topics.push({heading,re,also});
+  const issuing=/выдач|выда[её]т|выдать|выдав|выпис|оформ/iu.test(query);
+  const validity=/срок|продл|продолжител|сутк|за сколько|заранее/iu.test(query);
+  const storage=/хран|архив/iu.test(query);
+  const copies=/экземпляр|копи[яийю]|сторонн/iu.test(query);
+  if(copies)request("Количество экземпляров",/в двух экземплярах/iu);
+  if(/кто|име[ею]т право|уполномочен|порядок выдач/iu.test(query) && issuing)
+    request("Право выдачи",/имеющ[а-яё]* право выдачи/iu,/к выдаче наряд/iu);
+  if((validity && (!storage || /продл|выда|действи|сутк/iu.test(query))) || /порядок выдач/iu.test(query))
+    request("Срок и продление",/выдается на срок, необходимый/iu,/командированным работникам/iu);
+  if(storage || /форм[аыуеой]{1,2} наряд|какой форм|заполн|исправлен|карандаш/iu.test(query))
+    request("Оформление и хранение",/оформляется по форме/iu);
+  if(/регистр|журнал/iu.test(query))request("Регистрация",/должны регистрироваться/iu);
+  if(/прекращ|изыма|изъят/iu.test(query))request("Прекращение работ",/прекращаются, наряд/iu);
+  if(!topics.length)return;
+  const parts=[],ordered=[];
+  for(const {heading,re,also} of topics){
+    const c=group.clauses.find(c=>permit.test(c.text)&&re.test(c.text));
+    if(!c)return;
+    const related=also && (detailed || /командиров/iu.test(query)) && group.clauses.find(c=>permit.test(c.text)&&also.test(c.text));
+    for(const entry of [c,related].filter(Boolean)){
+      if(entry.text.length>4000)return;
+      parts.push(heading+" (п. "+entry.id+")\n"+entry.text);
+      ordered.push({metadata:{source,version,point:entry.id,text:entry.text}});
+    }
+  }
+  const clean=sanitize([source+" · "+group.heading,...parts].join("\n\n"));
+  if(!Object.values(clean.removed).some(Boolean) && clean.text.length<=11000)return {answer:clean.text,ordered};
+}
+
 export async function permitOverview(question,detailed,names,load){
-  if(!isPermitOverview(question))return;
+  if(!permitQuestion(question))return;
   for(const source of names){
     const index=await load(source);
     if(!index)continue;
     for(const group of index.chapters){
-      const answer=extractPermit(group,source,index.version,detailed);
+      const answer=permitDetails(group,source,index.version,question,detailed)
+        || (isPermitOverview(question) && extractPermit(group,source,index.version,detailed));
       if(answer)return answer;
     }
   }

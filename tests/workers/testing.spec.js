@@ -321,3 +321,26 @@ it("keeps a document filter and retries a short no-data response with evidence",
   expect(data.fallback).toBe(true);
   expect(data.sources).toEqual([name]);
 });
+
+it("answers linked permit questions without merging issues of scope, duration and retention",async()=>{
+  const source="Проверка связанных пунктов.docx";
+  await env.KV_STORAGE.put("doc:"+source,[
+    "ГЛАВА 8 ГАЗООПАСНЫЕ РАБОТЫ",
+    "73. Назначаются лица, имеющие право выдачи нарядов-допусков.",
+    "74. Наряд-допуск оформляется по форме из приложения.",
+    "Наряды-допуски хранятся год.",
+    "75. Наряд-допуск оформляется в двух экземплярах.",
+    "Для сторонней организации наряд-допуск оформляется в трех экземплярах.",
+    "76. Наряд-допуск выдается на срок, необходимый для выполнения работ.",
+    "Правила продления указаны далее."
+  ].join("\n\n"));
+  const ai=vi.spyOn(env.AI,"run").mockRejectedValue(Error("No inference expected"));
+  const query=async question=>(await call("/ask",{source,question,reasoning:true},{"cf-connecting-ip":"192.0.2.91"})).json();
+  const copies=await query("Сколько экземпляров наряда-допуска оформляют для газоопасных работ при участии сторонней организации?");
+  expect(copies.answer).toContain("в трех экземплярах");
+  expect(copies.answer).not.toContain("хранятся");
+  const conditions=await query("Каков порядок выдачи, продления и хранения нарядов-допусков на газоопасные работы?");
+  expect(conditions.mode).toBe("document");
+  for(const term of ["п. 73","п. 74","п. 76","хранятся год","Правила продления"])expect(conditions.answer).toContain(term);
+  expect(ai).not.toHaveBeenCalled();
+});

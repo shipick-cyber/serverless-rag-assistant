@@ -1,7 +1,7 @@
 // Основной код приложения (src/index.js)
 import { EMBED_MODEL, ingestText, deleteVectorsByIds, chunkText, MAX_CHUNKS, cleanSource, parseTargetUrl, readPage, checkIngestToken, isRateLimited } from "./ingest.js";
 import { parseJobRequest, jobView, JOB_ID_PATTERN } from "./ingest-jobs.js";
-import { readClauses, chapterMatches, isPermitOverview, permitOverview } from "./regulations.js";
+import { readClauses, chapterMatches, permitQuestion, permitOverview } from "./regulations.js";
 import { wantsReasoning, reasoningAnswer, finalText } from "./reasoning.js";
 import { resolveConversationId, loadHistory, saveTurn, retrievalQuery } from "./memory.js";
 import { buildContext, sanitize, looksLikeInjection, systemPrompt, leaksSystemPrompt, REFUSAL, INJECTION_REJECTED } from "./guard.js";
@@ -687,7 +687,7 @@ function queryIndexes(env){
   };
 }
 async function localLookup(env,question,source,load,detailed){
-  if(env.KV_STORAGE && isPermitOverview(question)){
+  if(env.KV_STORAGE && permitQuestion(question)){
     const names=source?[source]:env.DB?(await catalog(env)).documents.filter(d=>!d.retry).map(d=>d.source):[];
     const priority=name=>Number(/газоснабж/iu.test(name))*3+Number(/правила/iu.test(name))*2+Number(/промышленн/iu.test(name));
     const selected=names.sort((a,b)=>priority(b)-priority(a)).slice(0,4);
@@ -778,7 +778,7 @@ async function expandRetrieval(env,question,source,matches,load){
 
 function usePrevious(question){
   if(!/[а-яё]/iu.test(question))return true;
-  if(isPermitOverview(question))return false;
+  if(permitQuestion(question))return false;
   return /^(?:а |и |ещ[её] |подробнее|поясни|продолж|уточни|почему|что насч[её]т)|(?:^|\s)(?:эт[оаи]|этого|этих|них|ему|его|им|там|вышеуказанн[а-яё]*)(?:[ ,.?]|$)/iu.test(question)
     || question.split(/\s+/).length<=3 && !/наряд|газопровод|глава|пункт|таблиц|проклад/iu.test(question);
 }
@@ -793,7 +793,7 @@ function sourceFallback(ordered,question){
   const passages=[];
   for(const {metadata:m} of ordered){
     const text=sanitize(m.text).text;
-    if(!m.point || text.length>3800 || hitsIn(fold(text),words)<Math.max(2,Math.ceil(words.length*.7)))continue;
+    if(!m.point || text.length>3800 || hitsIn(fold(text),words)<Math.max(2,Math.ceil(words.length*.55)))continue;
     passages.push(sanitize(m.source).text+" · п. "+m.point+"\n"+text);
     if(passages.length===2)break;
   }
@@ -906,9 +906,10 @@ async function handleAsk(request, env, ctx, saveTrace=false) {
         try{reasoned=await within(reasoningAnswer(env,messages),22000);}catch{}
       }
       if(!reasoned?.answer || missingAnswer(reasoned.answer)){
-        const fast=await aiAnswer(env,messages,{maxTokens:expanded||reasoning?2200:1400});
+        const quotes=sourceFallback(ordered,question);
+        const fast=reasoning && !reasoned && quotes?"":await aiAnswer(env,messages,{maxTokens:expanded||reasoning?2200:1400});
         if(fast && !missingAnswer(fast)){answer=fast;reasoned=null;}
-        else answer=sourceFallback(ordered,question)||reasoned?.answer||fast;
+        else {answer=quotes||reasoned?.answer||fast;reasoned=null;}
       }else answer=reasoned.answer;
       if(missingAnswer(answer))answer=NO_INFO;
       if(key && answer && answer!==NO_INFO && answer!==REFUSAL && (!reasoning || reasoned?.answer===answer)
@@ -916,6 +917,14 @@ async function handleAsk(request, env, ctx, saveTrace=false) {
         const saving=env.KV_STORAGE.put(key,JSON.stringify({answer}),{expirationTtl:900}).catch(()=>{});
         if(ctx?.waitUntil)ctx.waitUntil(saving);else await saving;
       }
+    }
+  }
+  if(reasoning && answer && !missingAnswer(answer) && !literal && !expanded?.answer && answer.length<350){
+    const first=ordered[0]?.metadata;
+    const excerpt=first?.point && sanitize(first.text).text;
+    if(excerpt && excerpt.length<=1700 && !answer.includes(excerpt) &&
+       hitsIn(fold(excerpt),searchTerms(question))>=2){
+      answer+="\n\n"+sanitize(first.source).text+" · п. "+first.point+"\n"+excerpt;
     }
   }
   if (!answer) return json({error:"ИИ пока не ответил. Повторите запрос.", ...conversation,sources},503);
