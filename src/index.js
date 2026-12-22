@@ -1,3 +1,5 @@
+import { EDITOR_HTML, EDITOR_SCRIPT } from "./question-editor.js";
+import { STUDY_STYLE, studyIcon } from "./study-style.js";
 // Основной код приложения (src/index.js)
 import { EMBED_MODEL, ingestText, deleteVectorsByIds, chunkText, MAX_CHUNKS, cleanSource, parseTargetUrl, readPage, checkIngestToken, isRateLimited } from "./ingest.js";
 import { parseJobRequest, jobView, JOB_ID_PATTERN } from "./ingest-jobs.js";
@@ -999,7 +1001,16 @@ dialog input{width:100%;margin-top:8px;box-sizing:border-box;font:inherit;border
 .modal-actions{display:flex;gap:10px;justify-content:flex-end}#remove-error{color:#a21c36}
 #to-quiz[hidden]{display:none!important}
 @media(min-width:850px){.card{max-width:min(1060px,90vw);font-size:18px}.sub,.label,.out,textarea,button.ask{font-size:18px}}
-@media(max-width:650px){.study-gate{padding:18px;gap:12px}.study-gate a{width:100%}.gate-title strong{font-size:20px}.gate-mark{width:41px;height:41px}.gate-title span{font-size:13px}#doc-list .doc-item{min-width:100%}}</style>
+@media(max-width:650px){.study-gate{padding:18px;gap:12px}.study-gate a{width:100%}.gate-title strong{font-size:20px}.gate-mark{width:41px;height:41px}.gate-title span{font-size:13px}#doc-list .doc-item{min-width:100%}}
+body{align-items:flex-start;background:#f2f5f9}
+.card{max-width:900px;box-shadow:none;border-radius:12px}
+.study-gate{background:#203451;border-radius:9px;padding:18px 22px}
+.study-gate a{border-radius:7px}.gate-title strong{font-size:20px}
+.library{border-block:1px solid var(--line);margin:0 0 20px}
+.library summary{cursor:pointer;padding:13px 0;font-weight:600;color:#25436a;font-size:15px}
+.library summary span{font-weight:400;margin-left:6px}
+@media(max-width:650px){.study-gate{padding:15px}}
+</style>
 <section class="study-gate">
 <div class="gate-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="31" height="31" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="m7 12 3 3 7-7"/></svg></div>
 <div class="gate-title"><strong>Тестирование</strong><span>Личный кабинет участника и организатора</span></div>
@@ -1017,6 +1028,7 @@ dialog input{width:100%;margin-top:8px;box-sizing:border-box;font:inherit;border
   </div>
   <p class="sub" data-ru="Задайте вопрос по загруженным документам. Из ответа можно составить вопрос для теста." data-en="An AI service that answers questions using only the information in the loaded documents, deployed on serverless cloud infrastructure (Cloudflare). It does not invent: if the answer is not in the sources, it says so." data-es="Un servicio de IA que responde preguntas usando unicamente la informacion de los documentos cargados, desplegado sobre infraestructura cloud serverless (Cloudflare). No inventa: si la respuesta no esta en las fuentes, lo indica.">An AI service that answers questions using only the information in the loaded documents, deployed on serverless cloud infrastructure (Cloudflare). It does not invent: if the answer is not in the sources, it says so.</p>
 
+  <details class="library"><summary>Документы и загрузка <span id="doc-info"></span></summary>
   <div style="margin-bottom: 20px; padding: 15px; border: 2px dashed #cbd5e1; border-radius: 8px; text-align: center; background: #f8fafc;">
     <input type="file" id="pdf-upload" accept=".pdf,.docx,.txt,.md" style="display:none;">
     <label for="pdf-upload" style="cursor: pointer; color: #1d4ed8; font-weight: 600;">
@@ -1030,12 +1042,13 @@ dialog input{width:100%;margin-top:8px;box-sizing:border-box;font:inherit;border
   </div>
 
   <div id="doc-list-container" style="margin-bottom: 20px; font-size: 14px; color: #334155; background: #fff; padding: 10px 15px; border: 1px solid #e2e8f0; border-radius: 8px;">
-    <strong>Загруженные документы</strong> <span id="doc-info"></span>
+    <strong>Загруженные документы</strong>
     <ul id="doc-list" style="margin: 5px 0 0 20px; padding: 0; color: #64748b;">
       <li>Загрузка списка...</li>
     </ul>
   </div>
 
+  </details>
   <p class="label" data-ru="Ваш вопрос" data-en="This demo is preloaded with a short profile. Select an example question:" data-es="Esta demostracion trae cargado un perfil breve. Selecciona una pregunta de ejemplo:">This demo is preloaded with a short profile. Select an example question:</p>
   <div class="chips" id="chips"></div>
   <textarea id="q" placeholder="Напишите вопрос…"></textarea>
@@ -2053,7 +2066,7 @@ async function joinExam(db,e,user,b){
   const person=b.slot?roster.find(x=>x.slot===b.slot):own;
   if (!person || person.joined) {
     const warning=person?.joined?"Участник с такими данными уже зарегистрирован. Повторный вход под тем же именем запрещён.":
-      "С этими данными проходить тест нельзя. Выберите свои данные из списка организатора и сохраните профиль.";
+      "С этими данными проходить экзамен нельзя. Выберите свои данные из списка организатора и сохраните профиль.";
     return json({joined:false,warning,available:roster.filter(x=>!x.joined)});
   }
   if(b.slot && b.confirm!==true)fail(400,"Подтвердите изменение данных.");
@@ -2248,11 +2261,11 @@ async function examApi(request,env,user,path,b){
   if(op==="close"){
     const closed=await db.prepare(`UPDATE quiz_exams SET closed_at=${SQL_NOW}
       WHERE code=? AND owner=? AND started_at IS NOT NULL AND closed_at IS NULL RETURNING code`).bind(code,tg).first();
-    if(!closed)fail(409,"Тест не запущен или уже завершён.");
+    if(!closed)fail(409,"Экзамен не запущен или уже завершён.");
     return json({ok:true});
   }
   if(op==="publish"){
-    if(!e.closed_at || !e.started_at)fail(409,"Сначала завершите тест.");
+    if(!e.closed_at || !e.started_at)fail(409,"Сначала завершите экзамен.");
     const raw=JSON.parse(e.paper);
     const published=JSON.stringify({...(Array.isArray(raw)?{items:raw}:raw),published:true});
     await db.prepare("UPDATE quiz_exams SET paper=? WHERE code=? AND owner=? AND closed_at IS NOT NULL").bind(published,code,tg).run();
@@ -2575,7 +2588,6 @@ select{max-width:100%;text-overflow:ellipsis}
 }
 @media(max-width:530px){.person-form{grid-template-columns:1fr 1fr}.person-form button{grid-column:1/-1;min-height:40px}.person-form label{font-size:13px}.ticket .actions button{padding-inline:7px}.ticket .between{flex-wrap:wrap}}
 @media print{.protected,#paper,#jump,#room-nav{display:none!important}.group{break-inside:avoid}#roster{max-height:none}}
-.quick-join{align-items:center;padding:12px}.quick-join input{margin:0;min-width:0;width:100%}.quick-join button{flex:0 0 auto;min-height:46px}
 .bank-link.short-action{padding:10px 0 15px;margin-bottom:16px;border-bottom:1px solid var(--line);text-align:left;text-decoration:none}
 #bank-link{padding-bottom:0}
 #roster .person>div{min-width:0}
@@ -2585,13 +2597,6 @@ select{max-width:100%;text-overflow:ellipsis}
 #watermark span{color:var(--ink)}
 nav{top:calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px))}
 @media(min-width:950px){
-  #builder{display:grid;grid-template-columns: minmax(0, .92fr) minmax(0,1.08fr);align-items:start;gap:14px}
-  #builder>.card{margin-bottom:0}#files{grid-column:1/-1}
-  #config{grid-column:1;grid-row:2/span 3}
-  .total-box,#builder>.card:has(#sequence),#save-bottom{grid-column:2}
-  #save-bottom{margin-top:0}
-  #config .person-form{grid-template-columns:1fr 1fr}
-  #config .person-form button{grid-column:1/-1;min-height:42px}
   #room:has(#paper:not([hidden])){max-width:920px;margin:auto}
 }
 @media(min-width:950px) and (max-width:1150px){#config .row{flex-wrap:wrap}#config .row label{min-width:100%}}
@@ -2606,10 +2611,10 @@ nav{top:calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inse
 header a{color:var(--accent);text-decoration:none;font-size:14px}#mine .entry{white-space:pre-wrap}
 body:has(#login:not([hidden])) header,body:has(#login:not([hidden])) #logout{display:none!important}
 body:has(#paper:not([hidden])) header a{display:none}
-body:has(#login:not([hidden])){min-height:100vh;background:radial-gradient(ellipse at 50% 0%,var(--tint),var(--bg) 62%)}
+${STUDY_STYLE}
 </style></head>
 <body><main>
-<header><h1>Проверка знаний</h1><a id="hub-back" href="/testing" hidden>Кабинет</a><span id="profile" class="sub"></span></header>
+<header><h1>${studyIcon("logo")}Проверка знаний</h1><a id="hub-back" href="/testing" hidden>← Кабинет</a><span id="profile" class="sub"></span></header>
 `;
 const APP_LOGIN = String.raw`<div id="alert" role="status" hidden></div>
 <div class="card signin" id="login" hidden>
@@ -2624,7 +2629,7 @@ const APP_LOGIN = String.raw`<div id="alert" role="status" hidden></div>
 <div class="sub gap" id="remaining"></div></div>
 <p class="sub gap" id="pair-msg" role="status"></p>
 <button id="new-qr" class="full soft">Получить QR-код</button>
-<details id="otp" class="gap"><summary>Войти по коду из чата</summary>
+<details id="otp" class="gap"><summary>Другой способ входа через Telegram</summary>
 <form id="signin"><label>Запросите у бота код командой /web<input id="access" required maxlength="20" placeholder="XXXX XXXX XXXX" autocomplete="one-time-code"></label>
 <button class="full">Войти</button></form></details>
 </div>
@@ -2659,6 +2664,7 @@ function notify(msg,error=false) {
 function report(err) {
   show("boot",false);
   if (err.status===401) {
+    $("editor")?.close();
     show("login");show("tabs",false);show("boot",false);
     document.querySelectorAll("section").forEach(s=>s.hidden=true);
     if (typeof stopRoom==="function") {stopSelection();stopRoom();stopEditor();}
@@ -2717,7 +2723,10 @@ const date=t=>new Date(t).toLocaleString("ru-RU",{day:"2-digit",month:"2-digit",
 function paintTab(id){
   active=id;
   document.querySelectorAll("section").forEach(s=>s.hidden=s.id!==id);
-  document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.tab===id));
+  document.querySelectorAll("nav button").forEach(b=>{
+    b.classList.toggle("on",b.dataset.tab===id);
+    if(b.dataset.tab===id)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");
+  });
   window.scrollTo(0,0);
 }
 document.querySelectorAll("nav button").forEach(b=>action(b,()=>tab(b.dataset.tab)));
@@ -2873,17 +2882,15 @@ click("transfer",()=>{
   location.assign("/quiz?tab=create&prepared=1");
 });`+APP_END;
 const HUB_APP=APP_HEAD.replaceAll("Проверка знаний","Личный кабинет")+String.raw`<nav id="tabs" hidden style="display:none"></nav>`+APP_LOGIN+String.raw`<section id="home" hidden>
-<div class="card hub"><div class="kicker">Тестирование</div>
-<h2>Что хотите сделать?</h2>
+<div class="hub">
+<h2>Тестирование</h2>
 <div class="hub-grid gap">
-<a href="/exam"><b>Экзамен</b><span>Войти по коду или посмотреть результат</span></a>
-<a href="/quiz"><b>Тесты</b><span>Начать тренировку</span></a>
-<a href="/editor"><b>Создать экзамен</b><span>Участники, вопросы и запуск</span></a>
-<a href="/quiz?tab=create"><b>Мои вопросы</b><span>Добавить или изменить вопрос</span></a>
-<a href="/history"><b>История</b><span>Вопросы и ответы ИИ</span></a>
+<a href="/quiz">${studyIcon("test")}<b>Тесты</b><span>Тренировка и создание вопросов</span></a>
+<a href="/exam">${studyIcon("exam")}<b>Экзамен</b><span>Вход по коду и организация экзамена</span></a>
+<a href="/history">${studyIcon("personal")}<b>История</b><span>Вопросы и ответы ИИ</span></a>
 </div></div></section>`+APP_SCRIPT+String.raw`function startApp(){show("home");}`+APP_END;
 const HISTORY_APP = APP_HEAD.replaceAll("Проверка знаний","Вопросы и ответы").replace("</style>",String.raw``+"</style>") +
-String.raw`<nav id="tabs" hidden aria-label="Разделы"><button data-tab="personal">Мои</button><button data-tab="all">Все</button></nav>` + APP_LOGIN +
+String.raw`<nav id="tabs" hidden aria-label="Разделы"><button data-tab="personal">${studyIcon("personal")}Мои</button><button data-tab="all">${studyIcon("all")}Все</button></nav>` + APP_LOGIN +
 String.raw`<div id="records"></div><button class="alt full" id="older" hidden>Показать ещё</button>` + APP_SCRIPT +
 String.raw`let historyAll=false,historyRequest=0,lastRecord;
 function startApp(){return tab("personal");}
@@ -2918,12 +2925,8 @@ async function records(more) {
 }
 click("older",()=>records(true));` + APP_END;
 const TEST_APP = APP_HEAD.replaceAll("Проверка знаний","Тесты").replace("</style>",String.raw``+"</style>") +
-String.raw`<nav id="tabs" hidden aria-label="Разделы"><button data-tab="test">Тест</button><button data-tab="create">Создать</button><button data-tab="settings">Настройки</button><button data-tab="stats">Статистика</button></nav>` + APP_LOGIN +
+String.raw`<nav id="tabs" hidden aria-label="Разделы"><button data-tab="test">${studyIcon("test")}Тест</button><button data-tab="create">${studyIcon("create")}Создать</button><button data-tab="settings">${studyIcon("settings")}Настройки</button><button data-tab="stats">${studyIcon("stats")}Статистика</button></nav>` + APP_LOGIN +
 String.raw`<section id="test" hidden>
-<form class="card row quick-join" id="quick-join">
-<input id="quick-code" maxlength="32" aria-label="Код теста от организатора" placeholder="Код теста" autocomplete="off" required>
-<button>Войти по коду</button>
-</form>
 <div class="card">
 <div class="between"><div class="kicker">Тренировка</div><span class="sub" id="progress"></span></div>
 <h2 id="question">Загрузка…</h2><div class="sub" id="topics"></div><div id="options"></div>
@@ -2935,17 +2938,9 @@ String.raw`<section id="test" hidden>
 
 </section>
 <section id="create" hidden>
-<div class="card" id="editor">
-<div class="between"><h3 id="edit-title">Новый вопрос</h3><button id="new" class="alt">Очистить</button></div>
-<label>Формулировка<textarea id="cq" maxlength="1500"></textarea></label>
-<label>Правильный ответ<textarea id="ok" maxlength="600" rows="2"></textarea></label>
-<label>Неверный вариант 1<textarea id="w1" maxlength="600" rows="2"></textarea></label>
-<label>Неверный вариант 2<textarea id="w2" maxlength="600" rows="2"></textarea></label>
-<label>Темы вопроса</label><div class="chips" id="ctags"></div>
-<p class="sub">Тег «экзамен» оставляет вопрос только в вашем банке для экзаменов. Без него вопрос доступен для общих тренировок.</p>
-<button class="full" id="save">Сохранить вопрос</button><button class="bad full" id="delete" hidden>Удалить</button>
-</div>
-<details class="card"><summary>Мои вопросы</summary><div id="mine"></div><button class="alt full" id="mine-more" hidden>Ещё вопросы</button></details>
+<div class="between list-head"><h2>Мои вопросы</h2><button id="new">＋ Добавить вопрос</button></div>
+<div class="card" id="mine"></div><button class="alt full" id="mine-more" hidden>Ещё вопросы</button>
+${EDITOR_HTML}
 </section>
 
 <section id="settings" hidden>
@@ -2954,22 +2949,7 @@ String.raw`<section id="test" hidden>
 <button class="full" id="prefs">Применить и начать тест</button></div>
 </section><section id="stats" hidden><div class="card"><a class="bank-link short-action" href="/exam?tab=stats">Статистика экзаменов →</a><h3>Моя статистика тренировок</h3><div id="stats-body"></div><button id="stats-reload" class="alt full">Обновить</button></div>
 </section>` + APP_SCRIPT +
-String.raw`function chips(id,selected=[]) {
-  $(id).replaceChildren();
-  for (const tag of me.tags) {
-    if(id==="stags"&&tag==="экзамен")continue;
-    const label=node("label"), box=node("input");
-    box.type="checkbox"; box.value=tag;box.checked=selected.includes(tag);
-    label.append(box,tag);$(id).append(label);
-  }
-}
-function tags(id){return Array.from($(id).querySelectorAll(":checked"),i=>i.value);}
-form("quick-join",()=>{
-  const code=val("quick-code");
-  if(!code)throw Error("Введите код от организатора.");
-  location.href="/exam#join="+encodeURIComponent(code);
-});
-let questions=[],qi=0,editId="",mineOffset=0,conversationId;
+EDITOR_SCRIPT + String.raw`let questions=[],qi=0,mineOffset=0;
 async function tab(id) {
   paintTab(id);
   if (id==="test")await loadTest();
@@ -2978,12 +2958,11 @@ async function tab(id) {
   if (id==="stats") await stats();
 }
 async function startApp(){
-  chips("ctags");
   if(query.has("prepared")){
     const record=JSON.parse(sessionStorage.getItem("quiz.transfer")||"null");
     sessionStorage.removeItem("quiz.transfer");history.replaceState(null,"","/quiz?tab=create");
     if(record?.owner===me.tg && record.draft){
-      await tab("create");edit(record.draft);dirty=true;return;
+      await tab("create");openDraft(record.draft);return;
     }
   }
   const id=query.get("tab");
@@ -3050,62 +3029,37 @@ async function stats(){
 }
 click("stats-reload",stats);
 
-let dirty=false,draftBusy=false;
-$("editor").oninput=()=>{dirty=true;};
-function edit(q={}) {
-  editId=q.id||"";
-  for (const [id,k] of [["cq","question"],["ok","correct"],["w1","wrong1"],["w2","wrong2"]]) $(id).value=q[k]||"";
-  chips("ctags",q.tags);show("delete",!!editId);
-  set("edit-title",editId?"Редактирование вопроса":"Новый вопрос");
-  set("save",editId?"Сохранить изменения":"Сохранить вопрос");dirty=false;
-}
-const canReplace=()=>!draftBusy && (!dirty || confirm("Заменить несохранённый черновик?"));
-function focusEditor(){$("editor").scrollIntoView({block:"start"});window.scrollBy(0,-62);}
-function setBusy(state){
-  draftBusy=state;
-  for(const k of ["save","new","delete"])$(k).disabled=state;
-  $("editor").inert=state;
-}
-function resetEditor(){edit();}
-click("new",()=>{if(canReplace())resetEditor();});
+click("new",()=>openDraft());
 let mineRequest=0;
 async function loadMine(more=false) {
   const n=++mineRequest;
-  if (!more) {mineOffset=0;$("mine").replaceChildren();}
-  const d=await api("my_questions?offset="+mineOffset);
+  if (!more) {mineOffset=0;show("mine-more",false);set("mine","Загрузка…");}
+  let d;
+  try{d=await api("my_questions?offset="+mineOffset);}
+  catch(e){if(n===mineRequest&&!more)set("mine","Не удалось загрузить вопросы. Откройте раздел ещё раз.");throw e;}
   if (n!==mineRequest) return;
-  mineOffset+=d.questions.length;
-  for (const q of d.questions) $("mine").append(btn((q.tags.includes("экзамен")?"🔒 Экзамен · ":"")+q.question,()=>{
-    if(!canReplace())return;
-    resetEditor();edit(q);focusEditor();
-  },"entry"));
+  if (!more) $("mine").replaceChildren();
+  for(const q of d.questions){
+    const controls=node("div",undefined,"actions");
+    controls.append(btn("Изменить",()=>openDraft(q)),btn("Копия",()=>openDraft({...q,id:undefined})));
+    $("mine").append(questionCard(q,mineOffset++,controls));
+  }
   if (!mineOffset) $("mine").append(node("p","Здесь появятся сохранённые вопросы.","sub"));
   show("mine-more",d.more);
 }
 click("mine-more",()=>loadMine(true));
-click("save",async()=>{
-  const data={id:editId,question:val("cq"),correct:val("ok"),wrong1:val("w1"),wrong2:val("w2"),tags:tags("ctags")};
-  setBusy(true);
-  try {
-    const r=await api(editId?"update_question":"create",data);
-    edit({...data,id:r.id});questions=[];notify(data.tags.includes("экзамен")?"Сохранено в личном банке экзаменов.":"Сохранено в общем банке.");await loadMine();
-  } finally {setBusy(false);}
-});
-click("delete",async()=>{
-  if (!editId || !confirm("Удалить вопрос из банка?")) return;
-  await api("delete_question",{id:editId});questions=[];resetEditor();await loadMine();notify("Вопрос удалён.");
-});
+async function saveDraft(q,mode,remove){
+  await api(remove?"delete_question":q.id?"update_question":"create",q);
+  questions=[];
+  notify(remove?"Вопрос удалён.":q.tags.includes("экзамен")?"Сохранено в личном банке экзаменов.":"Сохранено в общем банке.");
+  loadMine().catch(report);
+  return true;
+}
 ` + APP_END;
 const EXAM_APP = APP_HEAD.replaceAll("Проверка знаний","Экзамен").replace("</style>",String.raw`#roster{margin-top:8px}
 .person{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
 .person strong{color:var(--ink)}.person span{text-align:right}
-.total-box{padding-block:13px}.total-box h3{font-size:15px}
 #count{min-width:40px;padding:3px 11px;text-align:center;background:var(--tint);color:var(--accent);border-radius:11px;font-size:20px;font-weight:750;margin:0}
-.ticket{padding:14px 0;border-bottom:1px solid var(--line)}
-.ticket .between{margin-bottom:7px}.ticket .kicker{margin:0}.ticket strong{display:block}
-.truth{color:var(--green);font-size:14px;margin-top:5px}
-.ticket .alt,.ticket .bad{min-height:36px;padding:6px 11px}
-.ticket .alt{font-size:17px}
 #picker .bank-controls{padding-bottom:10px}
 #bank-tags{margin-bottom:0}
 .link{padding:5px;color:var(--accent);background:none;min-height:36px}
@@ -3122,19 +3076,18 @@ const EXAM_APP = APP_HEAD.replaceAll("Проверка знаний","Экзам
 @media(max-width:390px){#launch-actions{display:grid}.ticket .row{gap:4px}.ticket .alt,.ticket .bad{padding:7px 9px}}
 
 `+"</style>") +
-String.raw`<nav id="tabs" hidden aria-label="Разделы"><button data-tab="exam">Экзамен</button><button data-tab="create">Создать</button><button data-tab="stats">Статистика</button></nav>` + APP_LOGIN +
+String.raw`<nav id="tabs" hidden aria-label="Разделы"><button data-tab="exam">${studyIcon("exam")}Экзамен</button><button data-tab="create">${studyIcon("create")}Создать</button><button data-tab="stats">${studyIcon("stats")}Статистика</button></nav>` + APP_LOGIN +
 String.raw`<section id="exam" hidden>
 <div class="card">
-<h2>Присоединиться к тесту</h2>
+<h2>Присоединиться к экзамену</h2>
 <form id="join"><label>Код от организатора<input type="text" id="code" maxlength="32" required autocomplete="off" placeholder="Введите код"></label>
-<button class="full">Открыть тест</button></form>
+<button class="full">Открыть экзамен</button></form>
 <div id="identity" hidden>
 <p id="mismatch" class="warning gap"></p>
 <label>Место работы и фамилия<select id="free"></select></label>
 <p class="sub">Сохранённые данные заменят ваш профиль в боте. Выберите только свою запись.</p>
 <button id="claim" class="full">Сохранить пользователя</button>
 </div></div>
-<div class="card"><div class="between"><h3>Мои тесты</h3><button class="alt" id="refresh">Обновить</button></div><div id="mine-runs"></div></div>
 </section>
 <section id="create" hidden>
 <div id="builder">
@@ -3142,31 +3095,35 @@ String.raw`<section id="exam" hidden>
 <summary>Мои экзамены · открыть и сохранить</summary>
 <label>Сохранённые экзамены<select id="saved-runs"></select></label>
 <div class="actions"><button id="load" class="alt">Открыть</button><button id="new-run" class="alt">Новый</button>
-<button id="save-menu">Сохранить</button><button id="copy-as" class="soft">Сохранить как…</button></div>
+<button id="copy-as" class="soft">Сохранить как…</button></div>
 <a class="bank-link" id="bank-link" href="/quiz?tab=create">Редактор банка вопросов</a>
 </details>
 <div class="card" id="config">
 <div class="between"><div class="kicker" id="setup-name">Новый экзамен</div><span class="sub" id="save-status"></span></div>
-<label>Название теста<input type="text" id="title" maxlength="120" placeholder="Например, итоговая проверка"></label>
+<label>Название экзамена<input type="text" id="title" maxlength="120" placeholder="Например, итоговая проверка"></label>
 <div class="row"><label>Код для подключения<input type="text" id="custom-code" maxlength="32" autocomplete="off" placeholder="Придумайте код"></label>
 <button class="alt" id="copy-code" hidden>Копировать</button></div>
 <div class="sub" id="code-note" aria-live="polite"></div>
-<div class="between gap"><h3>Участники</h3><span class="pill soft" id="joined-count"></span></div>
+</div>
+<details class="card" id="participants" open>
+<summary>Участники<span class="pill soft" id="joined-count"></span></summary>
 <form id="add-person" class="person-form"><label>Место работы<input type="text" id="work" list="workplaces" maxlength="160" required></label>
 <datalist id="workplaces"></datalist>
 <label>Фамилия<input type="text" id="surname" maxlength="100" required></label>
 <button class="soft">Добавить</button></form>
 <div id="roster"></div>
-<button class="full" id="save-run">Сохранить тест</button>
-<button class="full" id="begin">Начать тест</button>
-<button class="full alt" id="show-stats" hidden>Статистика теста</button>
-<p class="sub gap" id="setup-note"></p>
+</details>
+<div class="card" id="questions-panel">
+<div class="between list-head"><h3>Вопросы <output id="count" aria-live="polite">0</output></h3>
+<div class="actions"><button id="add-item">＋ Добавить вопрос из банка</button><button class="soft" id="write-item">＋ Новый вопрос</button></div></div>
+<div id="sequence"></div></div>
+<div id="exam-actions">
+<div class="actions">
+<button id="save-run">Сохранить экзамен</button>
+<button id="begin">Начать экзамен</button>
+<button class="alt" id="show-stats" hidden>Статистика экзамена</button></div>
+<p class="sub" id="setup-note"></p>
 </div>
-<div class="card between total-box"><h3>Количество вопросов</h3><output id="count" aria-live="polite">0</output></div>
-<div class="card"><h3>Вопросы теста</h3><div id="sequence"></div>
-<button class="full soft" id="add-item">＋ Добавить вопрос</button>
-</div>
-<button class="full" id="save-bottom">Сохранить тест</button>
 </div>
 <div id="picker" hidden>
 <div class="card bank-controls">
@@ -3179,14 +3136,7 @@ String.raw`<section id="exam" hidden>
 <button id="bank-more" class="alt full" hidden>Показать ещё</button>
 <div class="picker-bottom"><button id="add-selected" class="full">Добавить выбранные</button></div>
 </div>
-<div id="patch-wrap" class="card" hidden>
-<h3>Изменить вопрос в этом экзамене</h3>
-<label>Вопрос<textarea id="patch-question" maxlength="1500"></textarea></label>
-<label>Верный ответ<textarea id="patch-correct" maxlength="600"></textarea></label>
-<label>Неверный ответ<textarea id="patch-wrong1" maxlength="600"></textarea></label>
-<label>Неверный ответ<textarea id="patch-wrong2" maxlength="600"></textarea></label>
-<div class="row"><button id="patch-cancel" class="alt">Отмена</button><button id="patch-ok">Применить</button></div>
-</div>
+${EDITOR_HTML}
 </section>
 <section id="stats" hidden>
 <div class="card"><h3>Статистика</h3><div id="stat-list"></div></div>
@@ -3196,7 +3146,7 @@ String.raw`<section id="exam" hidden>
 <div id="room-head" class="card gap"><div class="kicker" id="phase"></div><h2 id="room-title"></h2>
 <div id="person-name" class="gap"></div><div id="waiting" hidden>Ожидаем остальных участников</div>
 <div class="actions gap" id="manage" hidden>
-<button class="soft" id="change-setup">Изменить</button><button id="close" class="bad">Завершить тест</button>
+<button class="soft" id="change-setup">Изменить</button><button id="close" class="bad">Завершить экзамен</button>
 <button id="publish">Опубликовать ответы</button></div>
 <p class="sub" id="published" hidden>Ответы опубликованы</p></div>
 <div id="paper" class="card protected" hidden>
@@ -3219,18 +3169,8 @@ String.raw`<section id="exam" hidden>
 <div class="card"><h3>Вопросы по числу правильных ответов</h3><div id="tally"></div></div>
 </div></section>
 ` + APP_SCRIPT +
-String.raw`function chips(id,selected=[]) {
-  $(id).replaceChildren();
-  for (const tag of me.tags) {
-    if(id==="stags"&&tag==="экзамен")continue;
-    const label=node("label"), box=node("input");
-    box.type="checkbox"; box.value=tag;box.checked=selected.includes(tag);
-    label.append(box,tag);$(id).append(label);
-  }
-}
-function tags(id){return Array.from($(id).querySelectorAll(":checked"),i=>i.value);}
-let room=null,roomEpoch=0,refreshTimer,clock,delta=0,choice=null,sending=false,reviewPos=0,claimCode="",listEpoch=0;
-const phases={waiting:"Регистрация",running:"Идёт тест",closed:"Завершён",cancelled:"Отменён"};
+EDITOR_SCRIPT + String.raw`let room=null,roomEpoch=0,refreshTimer,clock,delta=0,choice=null,sending=false,reviewPos=0,claimCode="",listEpoch=0;
+const phases={waiting:"Регистрация",running:"Идёт экзамен",closed:"Завершён",cancelled:"Отменён"};
 const pathFor=(code,op="")=>"exams/"+encodeURIComponent(code)+(op?"/"+op:"");
 const roomPath=op=>pathFor(room.code,op);
 const duration=ms=>{
@@ -3259,23 +3199,23 @@ async function startApp(){
   return tab("exam");
 }
 async function tab(id){
-  if(room?.current || saving)return;
+  if(room?.current || saving || editor.open)return;
   stopSelection();
-  stopEditor();stopRoom();listEpoch++;closePicker();closePatch();paintTab(id);
+  stopEditor();stopRoom();listEpoch++;closePicker();paintTab(id);
   if(id==="create"){
     if(!editing && val("custom-code"))codeInput();
     return Promise.all([savedList(),watchRoster()]);
   }
-  return listExams(id);
+  if(id==="stats")return listExams();
 }
-async function listExams(id){
-  const n=++listEpoch,stats=id==="stats",box=$(stats?"stat-list":"mine-runs");
+async function listExams(){
+  const n=++listEpoch,box=$("stat-list");
   box.textContent="Загрузка…";
   const {exams}=await api("exams");
-  if(n!==listEpoch||active!==id)return;
-  const list=exams.filter(e=>stats ? (e.host || e.finished) : (!e.host && e.phase!=="cancelled" && (!e.finished||e.published)));
+  if(n!==listEpoch||active!=="stats")return;
+  const list=exams.filter(e=>e.host || e.finished);
   box.replaceChildren();
-  if(!list.length)box.append(node("p",stats?"Здесь будут ведомости и ваши результаты.":"Нет доступных тестов.","sub gap"));
+  if(!list.length)box.append(node("p","Здесь будут ведомости и ваши результаты.","sub gap"));
   for (const e of list){
     const button=btn("",()=>openRoom(e.code),"entry");
     let text=e.host?"Ведомость":e.finished?e.score+" из "+e.total:"Участник";
@@ -3284,7 +3224,7 @@ async function listExams(id){
     box.append(button);
   }
 }
-click("refresh",()=>listExams("exam"));
+
 let selectionTimer,selectionVersion=0;
 function stopSelection(){
   ++selectionVersion;clearTimeout(selectionTimer);
@@ -3483,7 +3423,7 @@ function drawReview(){
 $("prev").onclick=()=>{if(reviewPos>0){reviewPos--;drawReview();}};
 $("next-review").onclick=()=>{if(reviewPos<room.review.length-1){reviewPos++;drawReview();}};
 click("close",async()=>{
-  if(!await confirmExam("Завершить тест у всех? Неотправленные ответы получат ноль баллов."))return;
+  if(!await confirmExam("Завершить экзамен у всех? Неотправленные ответы получат ноль баллов."))return;
   await api(roomPath("close"),{});await syncRoom(true);
 });
 click("publish",async()=>{
@@ -3499,7 +3439,7 @@ click("send",async()=>{await api(roomPath("telegram"),{});notify("Ведомос
 click("print",()=>window.print());
 let selected=[],people=[],editing="",copySource="",version="",modified=false,saving=false,locked=false;
 let inPicker=false,selection=new Map(),filterEpoch=0,searchTimer,after=null,displayed=0;
-let codeTimer,codeEpoch=0,freeCode=false,editorEpoch=0,rosterTimer,patchIndex=-1;
+let codeTimer,codeEpoch=0,freeCode=false,editorEpoch=0,rosterTimer,dragged=null;
 function stopEditor(){
   clearTimeout(rosterTimer);clearTimeout(searchTimer);clearTimeout(codeTimer);
   editorEpoch++;filterEpoch++;codeEpoch++;
@@ -3512,17 +3452,15 @@ function updateButtons(){
   set("save-status",modified?"Есть изменения":editing?"Сохранено":"");
   $("custom-code").disabled=!!editing;
   $("title").disabled=locked;
-  for(const id of ["save-run","save-menu","save-bottom"]){
-    $(id).disabled=locked || !valid || saving || !!(editing && !modified);
-    set(id,editing?"Сохранить изменения":"Сохранить тест");
-  }
+  $("save-run").disabled=locked || !valid || saving || !!(editing && !modified);
+  set("save-run",editing?"Сохранить изменения":"Сохранить экзамен");
   show("copy-code",!!editing);show("begin",!locked);show("add-person",!locked);
   show("show-stats",!!editing);show("add-item",!locked);
-  show("save-bottom",!locked);show("save-run",!locked);
+  show("write-item",!locked);show("save-run",!locked);
   $("begin").disabled=!editing || modified || saving || !joined || !selected.length;
-  $("add-item").disabled=selected.length>=100;
-  set("setup-note",locked?"Чтобы провести тест ещё раз, выберите «Сохранить как…».":!editing?
-    "Добавьте участников и вопросы, сохраните тест и передайте код группе.":modified?"Сохраните изменения перед стартом.":
+  $("write-item").disabled=$("add-item").disabled=selected.length>=100;
+  set("setup-note",locked?"Чтобы провести экзамен ещё раз, выберите «Сохранить как…».":!editing?
+    "Добавьте участников и вопросы, сохраните экзамен и передайте код группе.":modified?"Сохраните изменения перед стартом.":
     !selected.length?"Добавьте вопросы.":!people.length?"Добавьте участников.":!joined?"Ожидаем подключения участников.":
     "После старта регистрация закроется.");
 }
@@ -3578,9 +3516,9 @@ form("add-person",()=>{
 });
 function renderSequence(){
   const box=$("sequence");box.replaceChildren();
-  if(!selected.length)box.append(node("p","Выберите вопросы из раздела «Тесты».","sub"));
+  if(!selected.length)box.append(node("p","Пока нет вопросов.","sub"));
   selected.forEach((q,i)=>{
-    const card=node("article",undefined,"ticket"),top=node("div",undefined,"between"),controls=node("div",undefined,"actions");
+    const controls=node("div",undefined,"actions");
     const move=step=>{
       const to=i+step;
       if(to<0 || to>=selected.length)return;
@@ -3589,29 +3527,45 @@ function renderSequence(){
     const up=btn("↑",()=>move(-1)),down=btn("↓",()=>move(1));
     up.disabled=!i;down.disabled=i===selected.length-1;
     up.setAttribute("aria-label","Выше");down.setAttribute("aria-label","Ниже");
-    if(!locked)controls.append(up,down,btn("Править",()=>patch(i)),btn("Удалить",()=>{
+    if(!locked)controls.append(up,down,btn("Изменить",()=>openDraft(q,"patch")),btn("Удалить",()=>{
       selected.splice(i,1);changedSetup();renderSequence();
     },"bad"));
-    top.append(node("span","№ "+(i+1),"kicker"),controls);
-    card.append(top,node("strong",q.question),node("div","✓ "+q.correct,"truth"),node("div",q.tags.join(" · "),"sub"));
+    const card=questionCard(q,i,controls);
+    if(!locked){
+      const handle=node("span","⠿","drag-handle");
+      handle.title="Перетащите для изменения порядка";handle.draggable=true;
+      handle.ondragstart=e=>{dragged=i;e.dataTransfer.setData("text/plain",String(i));};
+      handle.ondragend=()=>{dragged=null;};
+      card.firstChild.firstChild.prepend(handle);
+      card.ondragover=e=>{if(dragged!==null){e.preventDefault();card.classList.add("drop-here");}};
+      card.ondragleave=()=>card.classList.remove("drop-here");
+      card.ondrop=e=>{
+        e.preventDefault();card.classList.remove("drop-here");
+        if(dragged===null||dragged===i)return;
+        selected.splice(i,0,selected.splice(dragged,1)[0]);dragged=null;changedSetup();renderSequence();
+      };
+    }
     box.append(card);
   });updateButtons();
 }
-const fields=["question","correct","wrong1","wrong2"];
-function patch(i){
-  patchIndex=i;for(const k of fields)$("patch-"+k).value=selected[i][k]||"";
-  show("builder",false);show("patch-wrap");window.scrollTo(0,0);
+click("write-item",()=>openDraft({},"private"));
+async function saveDraft(q,mode){
+  if(locked||active!=="create")throw Error("Этот экзамен уже закрыт для изменений.");
+  if(mode==="patch"){
+    const current=selected.find(item=>item.id===q.id);
+    if(!current)throw Error("Вопрос больше не входит в экзамен.");
+    Object.assign(current,q,{patched:true,tags:current.tags});
+  }else{
+    if(selected.length>=100)throw Error("В экзамене может быть до 100 вопросов.");
+    if(!q.tags.includes("экзамен"))throw Error("Для личного вопроса нужен тег «экзамен».");
+    const {id}=await api("create",q);
+    selected.push({...q,id});
+  }
+  changedSetup();renderSequence();
+  return selected.length<100;
 }
-function closePatch(){patchIndex=-1;show("builder");show("patch-wrap",false);}
-click("patch-cancel",closePatch);
-click("patch-ok",()=>{
-  const q=Object.fromEntries(fields.map(k=>[k,val("patch-"+k)]));
-  if(q.question.length<5 || !q.correct || !q.wrong1 || !q.wrong2 || new Set([q.correct,q.wrong1,q.wrong2].map(labelKey)).size!==3)
-    throw Error("Проверьте формулировку и укажите три разных ответа.");
-  Object.assign(selected[patchIndex],q,{patched:true});closePatch();changedSetup();renderSequence();
-});
 function resetBuilder(data=null){
-  stopEditor();closePatch();closePicker();
+  stopEditor();closePicker();
   editing=data?.code||"";version=data?.version||"";copySource="";
   locked=!!data && data.phase!=="waiting";
   selected=data?.questions||[];people=data?.roster||[];
@@ -3638,7 +3592,7 @@ async function watchRoster(){
     const d=await api(pathFor(editing)+"?roster=1");
     if(stamp!==editorEpoch)return;
     if(d.phase!=="waiting" || (!saving && d.version!==version)){
-      if(modified){
+      if(modified||editor.open){
         notify("Экзамен изменён в другом окне. Сохраните черновик как копию или загрузите актуальную версию.",true);
         return;
       }
@@ -3664,7 +3618,7 @@ $("bank-link").onclick=async ev=>{
   if(!modified)return;
   ev.preventDefault();
   if($("save-run").disabled)return notify("Перед переходом в банк укажите название и свободный код, чтобы сохранить черновик.",true);
-  if(!await confirmExam("Сохранить текущий тест и перейти к редактированию банка?"))return;
+  if(!await confirmExam("Сохранить текущий экзамен и перейти к редактированию банка?"))return;
   try{await storeSetup();location.href=$("bank-link").href;}catch(e){report(e);}
 };
 click("new-run",async()=>{if(!modified || await confirmExam("Сбросить текущий черновик?"))resetBuilder();});
@@ -3686,14 +3640,14 @@ async function storeSetup(){
     const d=await api(editing?pathFor(editing,"edit"):"exams",body);
     editing=d.code;version=d.version;modified=false;copySource="";
     await loadEditor(editing,true);
-    notify("Тест сохранён. Код "+editing);
+    notify("Экзамен сохранён. Код "+editing);
   }finally{saving=false;$("builder").inert=false;updateButtons();}
 }
-for(const id of ["save-run","save-menu","save-bottom"])$(id).onclick=()=>storeSetup().catch(report);
+$("save-run").onclick=()=>storeSetup().catch(report);
 click("copy-code",async()=>{try{await navigator.clipboard.writeText(editing);notify("Код скопирован.");}catch{notify("Код — "+editing);}});
 click("show-stats",()=>openRoom(editing));
 click("begin",async()=>{
-  if(!editing || modified || !await confirmExam("Начать тест? Вошли "+people.filter(p=>p.joined).length+" из "+people.length+". Регистрация закроется."))return;
+  if(!editing || modified || !await confirmExam("Начать экзамен? Вошли "+people.filter(p=>p.joined).length+" из "+people.length+". Регистрация закроется."))return;
   const code=editing;await api(pathFor(code,"start"),{version});resetBuilder();await openRoom(code);
 });
 // Выбор из банка. Выделение сохраняется между запросами и страницами фильтра.
