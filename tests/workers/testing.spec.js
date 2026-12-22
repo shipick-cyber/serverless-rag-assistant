@@ -344,3 +344,17 @@ it("answers linked permit questions without merging issues of scope, duration an
   for(const term of ["п. 73","п. 74","п. 76","хранятся год","Правила продления"])expect(conditions.answer).toContain(term);
   expect(ai).not.toHaveBeenCalled();
 });
+
+it("counts every saved question across authors including private exam questions",async()=>{
+  const a=await account("8401"),b=await account("8402");
+  const stats=async user=>(await user("stats")).json();
+  const before=await stats(a);
+  const {id}=await (await a("create",question)).json();
+  expect(await stats(a)).toMatchObject({created:1,all_questions:before.all_questions+1});
+  await b("create",question);
+  await a("create",{...question,tags:["АДС"]});
+  expect(await stats(a)).toMatchObject({created:2,all_questions:before.all_questions+3});
+  expect(await stats(b)).toMatchObject({created:1,all_questions:before.all_questions+3});
+  await a("delete_question",{id});
+  expect(await stats(a)).toMatchObject({created:1,all_questions:before.all_questions+2});
+});

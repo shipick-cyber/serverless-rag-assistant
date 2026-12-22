@@ -2445,7 +2445,7 @@ async function quizApi(request,url,env,ctx) {
   if (get && path==="stats") {
     const r=await db.prepare(`SELECT COUNT(*) AS total,COALESCE(SUM(is_correct),0) AS correct,
       (SELECT COUNT(*) FROM quiz_questions WHERE telegram_id=?1) AS created,
-      (SELECT COUNT(*) FROM quiz_questions q WHERE ${PUBLIC_QUESTION}) AS all_questions,
+      (SELECT COUNT(*) FROM quiz_questions) AS all_questions,
       (SELECT ROUND(AVG(rating),1) FROM quiz_ratings WHERE question_id IN (SELECT id FROM quiz_questions WHERE telegram_id=?1)) AS avg_rating,
       (SELECT COUNT(*) FROM quiz_ratings WHERE question_id IN (SELECT id FROM quiz_questions WHERE telegram_id=?1)) AS rated
       FROM quiz_attempts a WHERE a.telegram_id=?1 AND EXISTS(SELECT 1 FROM quiz_questions q WHERE q.id=a.question_id AND ${PUBLIC_QUESTION})`).bind(tg).first();
