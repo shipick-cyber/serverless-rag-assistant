@@ -2,34 +2,25 @@ import { EMBED_MODEL } from "../src/ingest.js";
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.js";
-import { splitReasoning, wantsReasoning, REASONING_MODEL, REASONING_MAX_TOKENS } from "../src/reasoning.js";
+import { finalText, wantsReasoning, REASONING_MODEL, REASONING_MAX_TOKENS } from "../src/reasoning.js";
 
-describe("splitReasoning", () => {
-  test("separates the thinking from the answer", () => {
-    assert.deepEqual(splitReasoning("<think>Step 1.\nStep 2.</think>\n\nIt runs daily."), {
-      answer: "It runs daily.", reasoning: "Step 1.\nStep 2.", truncated: false,
-    });
+describe("finalText", () => {
+  test("accepts a binding response but discards hidden blocks",()=>{
+    assert.equal(finalText({response:"<think>private</think>Final."}),"Final.");
+    assert.equal(finalText({response:"private</think>Final."}),"Final.");
+    assert.equal(finalText({response:"<think>unfinished"}),"");
   });
-
-  test("handles output where Workers AI dropped the opening tag", () => {
-    const out = splitReasoning("The context says 6am.</think>Every day at 6am.");
-    assert.equal(out.answer, "Every day at 6am.");
-    assert.equal(out.reasoning, "The context says 6am.");
+  test("accepts chat completions and drops truncated answers",()=>{
+    assert.equal(finalText({choices:[{message:{content:"Answer"},finish_reason:"stop"}]}),"Answer");
+    assert.equal(finalText({choices:[{message:{content:"Partial"},finish_reason:"length"}]}),"");
   });
-
-  test("plain output without thinking is the answer", () => {
-    assert.deepEqual(splitReasoning("Every day."), { answer: "Every day.", reasoning: "", truncated: false });
+  test("extracts only final messages from Responses API output",()=>{
+    const output=[{type:"reasoning",content:[{text:"private"}]},{type:"message",content:[{type:"output_text",text:"Answer"}]}];
+    assert.equal(finalText({output}),"Answer");
+    assert.equal(finalText({output,status:"incomplete"}),"");
   });
-
-  test("an unclosed <think> is a cut-off thought, not an answer", () => {
-    const out = splitReasoning("<think>Let me check the context and");
-    assert.equal(out.truncated, true);
-    assert.equal(out.answer, "");
-  });
-
-  test("hitting the token limit without </think> counts as truncated", () => {
-    assert.equal(splitReasoning("Let me check the context and", { hitLimit: true }).truncated, true);
-  });
+  test("uses a current reasoning model",()=>assert.equal(REASONING_MODEL,"@cf/openai/gpt-oss-20b"));
+  test("rejects null and invalid outputs",()=>{assert.equal(finalText(null),"");assert.equal(finalText({response:{}}),"");});
 });
 
 describe("wantsReasoning", () => {
@@ -81,19 +72,20 @@ describe("POST /ask reasoning mode", () => {
     assert.ok(!models(env).includes(REASONING_MODEL));
   });
 
-  test("answers with R1 and returns its reasoning when asked", async () => {
+  test("returns only the final answer and source labels in enhanced mode", async () => {
     const env = askEnv({ reasoningOutput: { response: "<think>Context [1] says 6am daily.</think>\n\nEvery day at 6am.", usage: { completion_tokens: 40 } } });
     const data = await (await worker.fetch(ask({ question: "How often does DataForge run?", reasoning: true }), env)).json();
     assert.equal(data.mode, "reasoning");
     assert.equal(data.answer, "Every day at 6am.");
-    assert.equal(data.reasoning, "Context [1] says 6am daily.");
+    assert.equal(data.reasoning, undefined);
+    assert.deepEqual(data.evidence, ["profile"]);
     assert.deepEqual(data.sources, ["profile"]);
 
     const call = env.calls.find((c) => c.model === REASONING_MODEL);
     assert.equal(call.input.max_tokens, REASONING_MAX_TOKENS);
-    assert.deepEqual(call.input.messages.map((m) => m.role), ["user"]);
+    assert.deepEqual(call.input.messages.map((m) => m.role), ["system","user"]);
     assert.match(call.input.messages[0].content, /ONLY the context/);
-    assert.match(call.input.messages[0].content, /DataForge runs every day at 6am\./);
+    assert.match(call.input.messages[1].content, /DataForge runs every day at 6am\./);
   });
 
   test("accepts ?reasoning=true", async () => {
@@ -103,7 +95,7 @@ describe("POST /ask reasoning mode", () => {
     assert.equal(data.answer, "Daily.");
   });
 
-  test("falls back to the fast model when R1 fails", async () => {
+  test("falls back to the fast model when the reasoning provider fails", async () => {
     const env = askEnv({ reasoningError: "capacity exceeded" });
     const data = await (await worker.fetch(ask({ question: "q", reasoning: true }), env)).json();
     assert.equal(data.mode, "fast");

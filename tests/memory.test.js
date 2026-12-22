@@ -28,7 +28,7 @@ describe("retrievalQuery", () => {
 });
 
 describe("reasoning mode with history", () => {
-  test("writes earlier turns as a transcript in the single user message", async () => {
+  test("keeps system and earlier turns in separate roles", async () => {
     let sent;
     const env = { AI: { run: async (_m, input) => { sent = input; return { response: "<think>ok</think>Daily." }; } } };
     await reasoningAnswer(env, [
@@ -37,8 +37,10 @@ describe("reasoning mode with history", () => {
       { role: "assistant", content: "An ETL." },
       { role: "user", content: "Context:\n[1] runs daily\n\nQuestion: How often?" },
     ]);
-    assert.equal(sent.messages.length, 1);
-    assert.match(sent.messages[0].content, /Conversation so far:\nUser: What is DataForge\?\nAssistant: An ETL\.\n\nContext:/);
+    assert.deepEqual(sent.messages.map(m=>m.role),["system","user","assistant","user"]);
+    assert.equal(sent.messages[1].content,"What is DataForge?");
+    assert.equal(sent.messages[2].content,"An ETL.");
+    assert.match(sent.messages[3].content,/^Context:/);
   });
 });
 

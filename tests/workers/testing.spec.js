@@ -254,3 +254,70 @@ it("uses the value and unit in a numbered clause before asking the model for a d
   expect(res.draft.wrong1).not.toContain("25 мм");
   expect(ai).not.toHaveBeenCalled();
 });
+
+it("answers with the same full clauses in the site and Telegram, preserving exceptions and all pages of a long reply",async()=>{
+  const uid=51516;
+  await account(String(uid));
+  await call("/documents");
+  const source="Правила газоснабжения (пример).docx";
+  for(let i=0;i<7;i++){
+    await env.DB.prepare("INSERT INTO documents VALUES(?,?,1,0)").bind(crypto.randomUUID(),"Другой текст "+i+".txt").run();
+  }
+  await env.DB.prepare("INSERT INTO documents VALUES(?,?,1,0)").bind(crypto.randomUUID(),source).run();
+  const raw=[
+    "ГЛАВА 4ГАЗООПАСНЫЕ РАБОТЫ",
+    "20. В организациях утверждается перечень газоопасных работ с оформлением наряда-допуска и без оформления наряда-допуска.",
+    "21. К газоопасным работам относятся:","проверка;","осмотр;","обслуживание;","аварийные работы.",
+    "22. Периодически повторяющиеся газоопасные работы могут выполняться без оформления наряда-допуска по инструкции с регистрацией в журнале.",
+    "К таким работам относятся:",
+    ...Array.from({length:64},(_,i)=>"повторяющаяся проверка по утверждённой инструкции с обязательным учётом, вариант "+i+";"),
+    "Работы при инцидентах проводятся без нарядов-допусков до устранения угрозы.",
+    "После устранения угрозы ремонт проводится по наряду-допуску.",
+    "В случае ликвидации от начала до конца специализированным подразделением наряд-допуск не требуется.",
+    "23. Наряд-допуск выдается на срок выполнения работ.",
+    "Наряды-допуски выдаются не менее чем за сутки до выполнения работ.",
+    "24. Наряды-допуски должны регистрироваться в журнале."
+  ].join("\n\n");
+  await env.KV_STORAGE.put("doc:"+source,raw);
+  const ai=vi.spyOn(env.AI,"run").mockRejectedValue(Error("unneeded"));
+  const text="надо выписывать наряд-допуск на газоопасные работы";
+  const fast=await (await call("/ask",{question:text})).json();
+  const full=await (await call("/ask",{question:text,reasoning:true,conversationId:fast.conversationId})).json();
+  for(const d of [fast,full]){
+    expect(d.mode).toBe("document");
+    expect(d.fallback).toBeUndefined();
+    for(const term of ["п. 20","п. 22","вариант 63","до устранения угрозы","После устранения угрозы","специализированным подразделением","за сутки"])expect(d.answer).toContain(term);
+  }
+  expect(full.answer.length).toBeGreaterThan(fast.answer.length);
+  expect(full.evidence.join(" ")).toContain("п. 24");
+  const sent=[];
+  vi.spyOn(globalThis,"fetch").mockImplementation(async(_url,params)=>{
+    sent.push(JSON.parse(params.body));
+    return Response.json({ok:true,result:{message_id:sent.length}});
+  });
+  const ctx=createExecutionContext();
+  const req=new Request("https://worker.test/telegram-webhook",{method:"POST",
+    body:JSON.stringify({message:{chat:{type:"private",id:uid},from:{id:uid},text}})});
+  await worker.fetch(req,{...env,DB:env.DB,KV_STORAGE:env.KV_STORAGE,AI:env.AI,TELEGRAM_BOT_TOKEN:"local-test-only",TELEGRAM_WEBHOOK_SECRET:""},ctx);
+  await waitOnExecutionContext(ctx);
+  expect(sent.length).toBeGreaterThan(1);
+  expect(sent.every(p=>p.text.length<=3900)).toBe(true);
+  expect(sent.map(p=>p.text).join("")).toBe(full.answer);
+  expect(sent.at(-1).reply_markup.inline_keyboard[0][0].text).toBe("Создать вопрос");
+  expect(ai).not.toHaveBeenCalled();
+});
+
+it("keeps a document filter and retries a short no-data response with evidence",async()=>{
+  const name="Сроки для проверки.docx";
+  await env.KV_STORAGE.put("doc:"+name,"ГЛАВА 2\n8. Наряд-допуск хранится один год после закрытия.");
+  vi.spyOn(env.VECTORIZE,"query").mockResolvedValue({matches:[{score:.8,metadata:{source:name,text:"Наряд-допуск хранится один год после закрытия."}}]});
+  vi.spyOn(env.AI,"run").mockImplementation(async(model,input)=>{
+    if(model===EMBED_MODEL)return {data:[[.1,.2]]};
+    if(model.includes("gpt-oss"))return {response:"Документ: Сроки. В выбранных документах не найдено информации по этому запросу."};
+    return {response:"Срок хранения составляет один год после закрытия."};
+  });
+  const data=await (await call("/ask",{question:"Сколько хранится наряд-допуск на газоопасные работы?",reasoning:true,source:name},{"cf-connecting-ip":"192.0.2.90"})).json();
+  expect(data.answer).toContain("один год");
+  expect(data.fallback).toBe(true);
+  expect(data.sources).toEqual([name]);
+});
