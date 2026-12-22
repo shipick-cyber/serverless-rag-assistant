@@ -3022,7 +3022,7 @@ click("prefs",async()=>{
 });
 async function stats(){
   const s=await api("stats");$("stats-body").replaceChildren();
-  for (const [label,value] of [["Ответов",s.total],["Правильных",s.correct],["В банке",s.all_questions],
+  for (const [label,value] of [["Ответов",s.total],["Правильных",s.correct],["Всего вопросов",s.all_questions],
       ["Моих вопросов",s.created],["Рейтинг моих вопросов",s.rated?s.avg_rating+" / 5 · "+s.rated+" оценок":"—"]]) {
     const line=node("div",label,"between stat");line.append(node("strong",value));$("stats-body").append(line);
   }

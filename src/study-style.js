@@ -3,6 +3,7 @@ const paths={
   test:"M9 5H5v15h14V5h-4 M9 3h6v4H9z M8 13l3 3 5-6",
   exam:"M2 9l10-5 10 5-10 5z M6 11v6q6 5 12 0v-6 M22 9v8",
   create:"M4 4h16v16H4z M12 8v8 M8 12h8",
+  settings:"M21.5 6.5 17 11l-4-4 4.5-4.5a6 6 0 0 0-7.8 7.8l-7 7a2.83 2.83 0 0 0 4 4l7-7a6 6 0 0 0 7.8-7.8Z",
   stats:"M4 20V4 M4 20h17 M9 16v-5 M14 16V5 M19 16V9",
   personal:"M4 4h16v13H9l-5 4z M8 9h8 M8 12h5",
   all:"M3 4h14v11H8l-5 4z M21 8v13l-4-3h-5"

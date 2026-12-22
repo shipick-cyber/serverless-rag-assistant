@@ -26,6 +26,8 @@ test("practice has no exam entry form and the exam list remains in statistics",a
   const practice=await page("/quiz");
   assert.doesNotMatch(practice,/quick-join|quick-code|Код теста|#join=|id="join"/);
   assert.match(practice,/id="check"/);
+  assert.match(practice,/data-tab="settings"><svg[^>]*><path d="M[^"]+"/);
+  assert.ok(practice.includes('["Всего вопросов",s.all_questions]'));
   const exam=await page("/exam");
   assert.match(exam,/id="join".*Открыть экзамен/s);
   assert.doesNotMatch(exam,/Открыть тест|Мои тесты|mine-runs|id="refresh"/);
