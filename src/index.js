@@ -3085,6 +3085,10 @@ async function saveDraft(q,mode,remove){
 }
 ` + APP_END;
 const EXAM_APP = APP_HEAD.replaceAll("Проверка знаний","Экзамен").replace("</style>",String.raw`#roster{margin-top:8px}
+#exam .entry-warning{display:flex;align-items:flex-start;gap:12px;padding:15px;margin:16px 0 20px;border:1px solid #ee8791;border-left:5px solid #dc1931;border-radius:9px;background:#fff0f1;color:#99132a;font-size:15px;line-height:1.45}
+.entry-warning strong{display:block;font-size:17px;margin-bottom:4px}
+.entry-warning svg{flex:none;margin-top:1px}
+@media(prefers-color-scheme:dark){#exam .entry-warning{background:#451922;color:#ffced2;border-color:#ff6577}}
 .person{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
 .person strong{color:var(--ink)}.person span{text-align:right}
 #count{min-width:40px;padding:3px 11px;text-align:center;background:var(--tint);color:var(--accent);border-radius:11px;font-size:20px;font-weight:750;margin:0}
@@ -3108,7 +3112,9 @@ String.raw`<nav id="tabs" hidden aria-label="Разделы"><button data-tab="e
 String.raw`<section id="exam" hidden>
 <div class="card">
 <h2>Присоединиться к экзамену</h2>
-<p class="sub">Во время ответов сворачивание и смена вкладки фиксируются в ведомости организатора.</p>
+<div class="entry-warning" role="note">
+<svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="#ce1430"><path d="M10.3 3a2 2 0 0 1 3.4 0l9 15.5a2 2 0 0 1-1.7 3H3a2 2 0 0 1-1.7-3Z"/><path d="M12 9v5m0 3v.2" stroke="white" stroke-width="2.4" stroke-linecap="round"/></svg>
+<div><strong>Не сворачивайте экзамен</strong>Во время ответов сворачивание окна, переход в другое приложение или на другую вкладку фиксируются в ведомости. Организатор увидит время и номер вопроса.</div></div>
 <form id="join"><label>Код от организатора<input type="text" id="code" maxlength="32" required autocomplete="off" placeholder="Введите код"></label>
 <button class="full">Открыть экзамен</button></form>
 <div id="identity" hidden>
