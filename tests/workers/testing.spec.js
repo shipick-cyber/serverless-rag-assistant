@@ -358,3 +358,36 @@ it("counts every saved question across authors including private exam questions"
   await a("delete_question",{id});
   expect(await stats(a)).toMatchObject({created:1,all_questions:before.all_questions+2});
 });
+
+it("records screen departures only during active attempts, updates host and CSV without changing scores",async()=>{
+  const host=await account("6501"),student=await account("6502"),other=await account("6503");
+  const {id}=await (await host("create",question)).json();
+  const code="FOCUS6",url="exams/"+code;
+  const {version}=await (await host("exams",{title:"Контроль",code,questionIds:[id],roster:[{name:"Фамилия 6502",work:"Цех"}]})).json();
+  expect((await (await student(url+"/join",{})).json()).joined).toBe(true);
+  const event={event:"a".repeat(32),position:0,revision:0};
+  expect((await student(url+"/away",event)).status).toBe(409);
+  expect((await host(url+"/start",{version})).status).toBe(200);
+  const {current}=await (await student(url)).json();
+  const before=await (await host(url)).json();
+  expect((await other(url+"/away",event)).status).toBe(403);
+  expect((await student(url+"/away",{...event,position:1})).status).toBe(409);
+  for(let i=0;i<2;i++)expect((await student(url+"/away",event)).status).toBe(200);
+  const change=await (await host(url+"?watch="+before.watch)).json();
+  const p=change.stats.groups[0].people[0];
+  expect(p.departures).toEqual([{time:expect.any(Number),position:1,number:1}]);
+  expect(p.score).toBe(0);
+  expect((await (await host(url+"?watch="+change.watch)).json()).unchanged).toBe(true);
+  const again=await (await student(url)).json();
+  expect(again.current).toEqual(current);
+  expect(again.stats).toBeUndefined();
+  expect((await student(url+"/away",{...event,event:"b".repeat(32)})).status).toBe(200);
+  const answer=await (await student(url+"/answer",{position:current.position,revision:current.revision,choice:current.options.indexOf(question.correct)})).json();
+  expect(answer.result.score).toBe(1);
+  expect((await student(url+"/away",event)).status).toBe(409);
+  await host(url+"/close",{});
+  expect((await (await host(url)).json()).stats.groups[0].people[0].departures).toHaveLength(2);
+  const csv=await (await host(url+"/csv")).text();
+  expect(csv).toContain("Уходы с экрана");
+  expect(csv).toContain(';"2";"');
+});

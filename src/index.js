@@ -1410,6 +1410,10 @@ const schema = [
     PRIMARY KEY(code,telegram_id), FOREIGN KEY(code) REFERENCES quiz_exams(code))`,
   `CREATE UNIQUE INDEX IF NOT EXISTS quiz_exam_slot ON quiz_candidates(code,json_extract(answers,'$.slot'))`,
   `CREATE INDEX IF NOT EXISTS quiz_candidate_history ON quiz_candidates(telegram_id,code)`,
+  `CREATE TABLE IF NOT EXISTS quiz_departures (
+    code TEXT NOT NULL, telegram_id TEXT NOT NULL, event TEXT NOT NULL, recorded INTEGER NOT NULL,
+    position INTEGER NOT NULL, question_no INTEGER NOT NULL, PRIMARY KEY(code,telegram_id,event),
+    FOREIGN KEY(code,telegram_id) REFERENCES quiz_candidates(code,telegram_id) ON DELETE CASCADE)`,
   // Сохраняем статус завершённых по старому таймеру работ. У незавершённых снимаем старый срок.
   `UPDATE quiz_exams SET closed_at=CASE WHEN ends_at<=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)
     THEN ends_at ELSE NULL END,ends_at=NULL WHERE ends_at IS NOT NULL AND closed_at IS NULL`
@@ -2173,7 +2177,7 @@ function statistics(e,paper,rows) {
     const score=points.reduce((s,n)=>s+n,0),work=fold(person.work);
     if(!aggregate.has(work))aggregate.set(work,{work:person.work,answered:0,score:0,people:[]});
     const group=aggregate.get(work);
-    const data={...details,joined:!!p,score,points};
+    const data={...details,joined:!!p,score,points,departures:p?.departures||[]};
     group.answered+=data.answered;
     group.score+=score;
     group.people.push(data);
@@ -2189,11 +2193,12 @@ function csvData(info,questions) {
   const stamp=t=>t?new Date(t).toISOString().slice(0,19).replace("T"," "):"";
   const rows=[["Экзамен","Код","Начало UTC","Завершение UTC","Место работы","Фамилия","Статус",
     "Затрачено секунд","Всего вопросов","Сохранено","Сохранено %","Верно","Неверно или пропущено",
-    ...questions.map((q,i)=>"№ "+(i+1)+" · "+q.question+" (баллы)")]];
+    ...questions.map((q,i)=>"№ "+(i+1)+" · "+q.question+" (баллы)"),"Уходы с экрана","Регистрация UTC · позиция участника · № в ведомости"]];
   for(const p of info.stats.people)rows.push([info.title,info.code,stamp(info.start),stamp(p.finished||info.end),p.work,p.name,
     !p.joined?"Не присоединился":p.automatic?"Завершено организатором":p.finished?"Сдано":info.start?"Сдаёт":"Ожидание",
     Math.floor(p.elapsed/1000),info.total,p.answered,info.total?Math.round(p.answered*1000/info.total)/10:0,p.score,
-    (info.end||p.finished?info.total:p.answered)-p.score,...p.points]);
+    (info.end||p.finished?info.total:p.answered)-p.score,...p.points,p.departures.length,
+    p.departures.map(ev=>stamp(ev.time)+" · "+ev.position+" · № "+ev.number).join(" | ")]);
   function cell(x) {
     const s=String(x).replace(/[\t\r\n\0]/g," ");
     return '"'+(/^[\s\uFEFF]*[=+\-@]/.test(s)?"'":"")+s.replace(/"/g,'""')+'"';
@@ -2219,7 +2224,7 @@ async function examApi(request,env,user,path,b){
   let code;
   try {code=cleanCode(decodeURIComponent(encoded));} catch {fail(400,"Некорректный код.");}
   if(!CODE_RE.test(code) || extra!==undefined)fail(400,"Проверьте код.");
-  if(post!==["join","edit","start","answer","close","publish","telegram"].includes(op))fail(405,"Метод не поддерживается.");
+  if(post!==["join","edit","start","answer","away","close","publish","telegram"].includes(op))fail(405,"Метод не поддерживается.");
   if(op==="setup")return setupData(db,code,tg);
   if(op==="edit")return saveExam(db,tg,b,code);
   // В цикле ожидания клиенту достаточно номера версии, без загрузки билета и всех вариантов.
@@ -2243,6 +2248,19 @@ async function examApi(request,env,user,path,b){
   if(e.owner!==tg){
     const seat=await getSeat(db,code,tg);
     if(!seat)fail(403,"Сначала присоединитесь к экзамену.");
+    if(op==="away"){
+      if(typeof b?.event!=="string"||!/^[a-f0-9]{32}$/.test(b.event))fail(400,"Некорректное событие.");
+      const index=attempt(seat,e.total).order?.[seat.answered];
+      if(phase(e)!=="running" || seat.submitted_at || !Number.isInteger(index) ||
+        b.position!==seat.answered || b.revision!==seat.revision)fail(409,"Вопрос уже закрыт.");
+      // Время, участник и номер в билете определяются на сервере. Повторная доставка безопасна.
+      await db.prepare(`INSERT OR IGNORE INTO quiz_departures(code,telegram_id,event,recorded,position,question_no)
+        SELECT p.code,p.telegram_id,?,${SQL_NOW},p.answered+1,? FROM quiz_candidates p JOIN quiz_exams e ON e.code=p.code
+        WHERE p.code=? AND p.telegram_id=? AND p.revision=? AND p.submitted_at IS NULL
+          AND e.started_at IS NOT NULL AND e.closed_at IS NULL`)
+        .bind(b.event,index+1,code,tg,seat.revision).run();
+      return json({ok:true});
+    }
     if(!op && url.searchParams.get("watch")===String(seat.revision) && phase(e)==="running" && !seat.submitted_at)
       return json({unchanged:true,now:Date.now()});
     return candidateData(db,e,seat,op,b);
@@ -2274,10 +2292,20 @@ async function examApi(request,env,user,path,b){
   if(op && !["csv","telegram"].includes(op))fail(403,"Недоступное действие.");
   const rows=await getAttempts(db,code),info=subject(e,tg);
   info.version=paper.version;info.published=paper.published;
-  info.watch=[info.phase,paper.version,rows.length,rows.reduce((s,p)=>s+p.answered,0),Number(info.published)].join("-");
+  const departures=e.started_at?await db.prepare("SELECT COUNT(*) AS n FROM quiz_departures WHERE code=?").bind(code).first():{n:0};
+  info.watch=[info.phase,paper.version,rows.length,departures.n,rows.reduce((s,p)=>s+p.answered,0),Number(info.published)].join("-");
   if(!op && url.searchParams.get("watch")===info.watch)return json({unchanged:true,now:info.now});
   info.roster=personList(paper,rows);
   if(url.searchParams.get("roster")==="1" && !op)return json(info);
+  if(departures.n){
+    const events=await db.prepare(`SELECT telegram_id,recorded,position,question_no FROM quiz_departures
+      WHERE code=? ORDER BY recorded DESC,rowid DESC`).bind(code).all();
+    const byUser=new Map(rows.map(p=>[p.telegram_id,p]));
+    for(const ev of events.results){
+      const person=byUser.get(ev.telegram_id);
+      if(person)(person.departures??=[]).push({time:ev.recorded,position:ev.position,number:ev.question_no});
+    }
+  }
   info.stats=statistics(e,paper,rows);
   if(!op){
     delete info.stats.people;
@@ -2704,12 +2732,12 @@ try {
     if(!webKey) signed=sessionStorage.getItem("quiz.signed")||"";
   }
 } catch {}
-async function api(url,body,blob=false) {
+async function api(url,body,blob=false,keepalive=false) {
   const auth=webKey?"Bearer "+webKey:signed?"tma "+signed:"";
   const ctl=new AbortController();
-  const timeout=setTimeout(()=>ctl.abort(),["draft","ask"].includes(url)?65000:14000);
+  const timeout=setTimeout(()=>ctl.abort(),keepalive?4000:["draft","ask"].includes(url)?65000:14000);
   let res;
-  try {res=await fetch("/quiz/api/"+url,{signal:ctl.signal,method:body?"POST":"GET",headers:{
+  try {res=await fetch("/quiz/api/"+url,{signal:ctl.signal,keepalive,method:body?"POST":"GET",headers:{
     Authorization:auth,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined,cache:"no-store"});}
   catch {throw Error("Нет связи с сервером. Проверьте подключение.");}
   finally {clearTimeout(timeout);}
@@ -3080,6 +3108,7 @@ String.raw`<nav id="tabs" hidden aria-label="Разделы"><button data-tab="e
 String.raw`<section id="exam" hidden>
 <div class="card">
 <h2>Присоединиться к экзамену</h2>
+<p class="sub">Во время ответов сворачивание и смена вкладки фиксируются в ведомости организатора.</p>
 <form id="join"><label>Код от организатора<input type="text" id="code" maxlength="32" required autocomplete="off" placeholder="Введите код"></label>
 <button class="full">Открыть экзамен</button></form>
 <div id="identity" hidden>
@@ -3144,7 +3173,7 @@ ${EDITOR_HTML}
 <section id="room" hidden>
 <div class="between" id="room-nav"><button id="back" class="alt">← Назад</button><span id="room-code" class="code"></span></div>
 <div id="room-head" class="card gap"><div class="kicker" id="phase"></div><h2 id="room-title"></h2>
-<div id="person-name" class="gap"></div><div id="waiting" hidden>Ожидаем остальных участников</div>
+<div id="person-name" class="gap"></div><div id="waiting" hidden>Ожидаем остальных участников. Во время ответов организатор увидит уходы с экрана экзамена.</div>
 <div class="actions gap" id="manage" hidden>
 <button class="soft" id="change-setup">Изменить</button><button id="close" class="bad">Завершить экзамен</button>
 <button id="publish">Опубликовать ответы</button></div>
@@ -3152,6 +3181,7 @@ ${EDITOR_HTML}
 <div id="paper" class="card protected" hidden>
 <div class="between"><strong id="who"></strong><strong id="timer" class="time"></strong></div>
 <p class="sub" id="paper-work"></p>
+<p class="sub">Уходы с экрана видны организатору.</p>
 <progress id="done"></progress><p class="kicker" id="counter"></p><h2 id="question"></h2>
 <div id="choices"></div><button id="submit" class="full" disabled>Отправить</button>
 <div id="watermark" aria-hidden="true"></div>
@@ -3164,6 +3194,11 @@ ${EDITOR_HTML}
 <div id="jump" class="gap"></div></div>
 <div id="report" hidden>
 <div class="card"><div class="between"><h3>Ведомость</h3><small id="live"></small></div>
+<div id="away-log" class="gap" hidden>
+<strong id="away-title" class="warning" role="status"></strong>
+<p class="sub">Смена вкладки, сворачивание или блокировка устройства. Это не подтверждает использование ИИ. Время регистрации указано по вашим часам.</p>
+<details><summary>Журнал уходов</summary><div id="away-entries"></div></details>
+</div>
 <div id="orgs"></div><div class="actions gap"><button id="csv">Скачать CSV</button><button id="send" class="alt">Мне в Telegram</button><button class="alt" id="print">Печать</button></div></div>
 <div class="card"><h3>Самый высокий балл</h3><div id="best"></div><h3 class="gap">Самый низкий балл</h3><div id="worst"></div></div>
 <div class="card"><h3>Вопросы по числу правильных ответов</h3><div id="tally"></div></div>
@@ -3179,6 +3214,7 @@ const duration=ms=>{
 };
 const percentage=(done,total)=>total?(Math.round(done*1000/total)/10).toLocaleString("ru-RU")+" %":"0 %";
 function stopRoom(){
+  monitorMode(false);
   clearTimeout(refreshTimer);clearInterval(clock);room=null;roomEpoch++;choice=null;
   try {sessionStorage.removeItem("quiz.room");}catch{}
 }
@@ -3301,6 +3337,7 @@ function schedule(){
 async function syncRoom(force=false){
   if(!room || (sending && !force))return;
   const prev=room,epoch=roomEpoch;
+  if(prev.current)flushDepartures();
   const ticket=prev.host?prev.watch:prev.phase==="waiting"?"waiting":prev.current?.revision??(prev.phase==="running"?"done":null);
   try{
     const d=await api(roomPath()+(!force && ticket!=null?"?watch="+encodeURIComponent(ticket):""));
@@ -3327,6 +3364,7 @@ function applyRoom(d){
   set("phase",phases[d.phase]);set("room-title",d.title);set("room-code",d.code);
   set("person-name",d.host?"Участников вошло "+d.roster.filter(p=>p.joined).length+" из "+d.roster.length:
     d.result.work+" · "+d.result.name);
+  monitorMode(live);
   if(live)drawQuestion();
   else{
     set("choices","");set("question","");set("watermark","");
@@ -3369,6 +3407,7 @@ $("submit").onclick=async()=>{
   const before=room,q=room.current;
   sending=true;$("submit").disabled=true;set("submit","Отправка…");clearTimeout(refreshTimer);
   try{
+    await flushDepartures();
     const d=await api(roomPath("answer"),{choice,position:q.position,revision:q.revision});
     if(room===before){choice=null;applyRoom(d);window.scrollTo(0,0);}
   }catch(e){
@@ -3376,29 +3415,92 @@ $("submit").onclick=async()=>{
     report(e);
   }finally{sending=false;set("submit","Отправить");$("submit").disabled=choice===null;schedule();}
 };
-function privacy(){
-  const hidden=!!document.hidden || tg?.isActive===false;
-  $("paper").classList.toggle("masked",hidden);
+let monitored=false,visibleQuestion=false,pageGone=false,telegramGone=false,swipesChanged=false;
+let pending=[],delivery=null,queueKey="";
+function monitorMode(live){
+  if(live===monitored)return;
+  monitored=live;visibleQuestion=false;
+  if(live){
+    queueKey="quiz.away."+me.tg+"."+room.code;
+    try{pending=JSON.parse(sessionStorage.getItem(queueKey)||"[]").filter(e=>e.revision===room.current.revision);}
+    catch{pending=[];}
+    flushDepartures();
+  }else{
+    if(queueKey)try{sessionStorage.removeItem(queueKey);}catch{}
+    pending=[];delivery=null;queueKey="";
+  }
+  try{
+    if(live&&tg?.isVersionAtLeast?.("7.7")&&tg.isVerticalSwipesEnabled!==false){
+      tg.disableVerticalSwipes();swipesChanged=true;
+    }else if(!live&&swipesChanged){tg.enableVerticalSwipes();swipesChanged=false;}
+  }catch{}
 }
-document.addEventListener("visibilitychange",()=>{privacy();if(!document.hidden)syncRoom();});
-window.addEventListener("online",()=>syncRoom());
-window.addEventListener("pagehide",()=>$("paper").classList.add("masked"));
-window.addEventListener("pageshow",privacy);
-tg?.onEvent?.("deactivated",()=>$("paper").classList.add("masked"));
-tg?.onEvent?.("activated",()=>{privacy();syncRoom();});
+function persistQueue(){
+  try{sessionStorage.setItem(queueKey,JSON.stringify(pending));}catch{}
+}
+function flushDepartures(){
+  if(delivery)return delivery;
+  if(!pending.length||!monitored)return;
+  const queue=pending,path=roomPath("away");
+  delivery=(async()=>{
+    while(queue===pending&&queue.length){
+      try{await api(path,queue[0],false,true);}
+      catch(e){if(![400,403,404,409].includes(e.status))return;}
+      if(queue!==pending)return;
+      queue.shift();persistQueue();
+    }
+  })().finally(()=>{if(queue===pending)delivery=null;});
+  return delivery;
+}
+function privacy(){
+  const hidden=pageGone||telegramGone||document.hidden||tg?.isActive===false;
+  $("paper").classList.toggle("masked",hidden);
+  if(!monitored||!room?.current)return;
+  if(hidden&&visibleQuestion){
+    visibleQuestion=false;
+    const event=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
+    const {position,revision}=room.current;
+    pending.push({event,position,revision});persistQueue();flushDepartures();
+  }else if(!hidden){
+    visibleQuestion=true;flushDepartures();
+  }
+}
+function resumeExam(){privacy();if(!document.hidden&&!pageGone&&!telegramGone)syncRoom();}
+document.addEventListener("visibilitychange",resumeExam);
+window.addEventListener("online",resumeExam);
+window.addEventListener("pagehide",()=>{pageGone=true;privacy();});
+window.addEventListener("pageshow",()=>{pageGone=false;resumeExam();});
+tg?.onEvent?.("deactivated",()=>{telegramGone=true;privacy();});
+tg?.onEvent?.("activated",()=>{telegramGone=false;resumeExam();});
+function drawDepartures(groups){
+  const events=groups.flatMap(g=>g.people.flatMap(p=>p.departures.map(ev=>({...ev,who:p.name+" · "+g.work}))));
+  events.sort((a,b)=>b.time-a.time);
+  show("away-log",events.length>0);
+  const title=$("away-title"),list=$("away-entries");
+  list.replaceChildren();
+  if(!events.length){title.textContent="";return;}
+  const format=ev=>ev.who+" · "+new Date(ev.time).toLocaleTimeString("ru-RU")+" · вопрос "+ev.position+" (№ "+ev.number+" в ведомости)";
+  const summary="Уходов с экрана — "+events.length+". Последний — "+format(events[0]);
+  if(title.textContent!==summary){
+    title.textContent=summary;
+    if(room.phase==="running")notify("Уход с экрана · "+format(events[0]),true);
+  }
+  for(const ev of events)list.append(node("div",format(ev),"stat"));
+}
 function drawStats(){
   const s=room.stats,box=$("orgs");
   const open=new Set([...box.querySelectorAll("details[open]")].map(el=>el.dataset.work));
   const initial=box.dataset.exam!==room.code;
   box.dataset.exam=room.code;box.replaceChildren();
   set("live",room.phase==="running"?"Обновляется":"");
+  drawDepartures(s.groups);
   for(const g of s.groups){
     const detail=node("details",undefined,"group");detail.dataset.work=g.work;
     detail.open=initial || open.has(g.work);
     const caption=node("summary",g.work+" · "+g.people.length+" чел.");
     caption.append(node("small","Сохранено "+percentage(g.answered,room.total*g.people.length)+" · Верно "+g.score,"block"));
     detail.append(caption);
-    for(const p of g.people)detail.append(line(p.name+(p.joined?"":" · Не вошёл"),
+    for(const p of g.people)detail.append(line(p.name+(p.joined?"":" · Не вошёл")+(p.departures.length?" · Уходов с экрана — "+p.departures.length:""),
       percentage(p.answered,room.total)+" · "+p.score+"/"+room.total));
     box.append(detail);
   }

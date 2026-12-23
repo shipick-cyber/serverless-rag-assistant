@@ -46,3 +46,46 @@ test("both constructors use single choice, preview and save-next",async()=>{
   await page("/history");
 });
 
+
+test("exam counts overlapping Telegram and browser visibility events once, retries offline",async()=>{
+  const html=await page("/exam");
+  const source=html.slice(html.indexOf("let monitored="),html.indexOf("function drawDepartures"));
+  const events={},requests=[],swipes=[],masks=[];
+  const listen=(key,fn)=>{events[key]=fn;};
+  let offline=false;
+  const context={
+    document:{hidden:false,addEventListener:listen},window:{addEventListener:listen},
+    tg:{onEvent:listen,isVersionAtLeast:()=>true,disableVerticalSwipes:()=>swipes.push(false),
+      enableVerticalSwipes:()=>swipes.push(true)},
+    $:()=>({classList:{toggle:(_,v)=>masks.push(v)}}),crypto:globalThis.crypto,
+    me:{tg:"1"},room:{code:"A",current:{position:0,revision:0}},
+    sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},
+    syncRoom(){},roomPath:op=>"exams/A/"+op,
+    api:async(path,event,blob,keepalive)=>{
+      requests.push({path,event,keepalive});
+      if(offline)throw Error("offline");
+    }
+  };
+  new Script(source).runInNewContext(context);
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  events.deactivated();events.activated();
+  assert.equal(requests.length,0);
+  context.monitorMode(true);context.privacy();
+  events.deactivated();context.document.hidden=true;events.visibilitychange();events.pagehide();
+  await tick();
+  assert.equal(masks.at(-1),true);
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].keepalive,true);
+  events.activated();events.pageshow();
+  assert.equal(masks.at(-1),true);
+  context.document.hidden=false;events.visibilitychange();
+  assert.equal(masks.at(-1),false);
+  offline=true;events.deactivated();await tick();
+  offline=false;events.activated();await tick();
+  assert.equal(requests.length,3);
+  assert.notEqual(requests[0].event.event,requests[1].event.event);
+  assert.equal(requests[1].event.event,requests[2].event.event);
+  context.monitorMode(false);events.pagehide();
+  assert.equal(requests.length,3);
+  assert.deepEqual(swipes,[false,true]);
+});
